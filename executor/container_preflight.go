@@ -9,9 +9,11 @@ import (
 
 func (r *ContainerExecutor) validateRuntimeInfo(raw []byte) error {
 	var info struct {
-		Name         string
-		ServerErrors []string
-		Host         struct {
+		Name          string
+		ServerVersion string
+		ServerErrors  []string
+		Version       struct{ APIVersion string }
+		Host          struct {
 			Hostname string
 		}
 	}
@@ -30,6 +32,10 @@ func (r *ContainerExecutor) validateRuntimeInfo(raw []byte) error {
 	r.hostname = info.Name
 	if r.runtime == agentproto.RuntimePodman {
 		r.hostname = info.Host.Hostname
+		r.podmanVersion = info.Version.APIVersion
+	}
+	if r.runtimeClient == nil && (info.ServerVersion != "" || info.Version.APIVersion != "") {
+		r.runtimeClient = newRuntimeClient(r.socketPath)
 	}
 	return nil
 }

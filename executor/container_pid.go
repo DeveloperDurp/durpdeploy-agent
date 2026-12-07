@@ -15,25 +15,24 @@ import (
 func (r *ContainerExecutor) requirePIDLimit(ctx context.Context) error {
 	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	raw, err := r.command(checkCtx, "info", "--format", "{{json .}}").Output()
+	raw, err := r.runtimeInfo(checkCtx)
 	if err != nil {
 		if checkCtx.Err() != nil {
 			return fmt.Errorf("check runtime PID limit support: %w", checkCtx.Err())
 		}
 		return fmt.Errorf("check runtime PID limit support: %w", ErrContainerUnavailable)
 	}
+	if err := r.validateRuntimeInfo(raw); err != nil {
+		return err
+	}
 	var info struct {
-		PidsLimit    bool
-		ServerErrors []string
-		Host         struct {
+		PidsLimit bool
+		Host      struct {
 			CgroupControllers []string
 		}
 	}
 	if err := json.Unmarshal(raw, &info); err != nil {
 		return fmt.Errorf("decode runtime PID limit support: %w", ErrContainerUnavailable)
-	}
-	if len(info.ServerErrors) > 0 {
-		return fmt.Errorf("check runtime socket access: %w", ErrContainerUnavailable)
 	}
 	var supported bool
 	switch r.runtime {

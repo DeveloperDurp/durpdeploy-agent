@@ -301,10 +301,25 @@ They retain the 128-process limit, read-only root, bounded 64 MiB tmpfs, non-roo
 user, network isolation, dropped capabilities, and seccomp policy. Operators must
 provide external resource policy because a step can consume more host RAM and CPU.
 Agent service and host-mode limits are unchanged.
-Runtime preflight reconciles containers labelled with the paired
-agent identity namespace before every poll attempt, including transport retries.
-No poll is sent while runtime access or cleanup is uncertain. The agent validates
-the complete claimed payload and rechecks readiness before start.
+The agent checks runtime access and inventories its namespace before each poll attempt, including transport retries.
+Startup and PID checks read full runtime information through the configured socket when the native Podman API is available.
+The agent reconciles any resources it finds in its namespace.
+Interrupted runtime commands trigger full reconciliation checks.
+The agent pauses polling while runtime access or cleanup is uncertain.
+The agent validates the complete claimed payload and rechecks readiness before start.
+Before each poll and claim start, the agent verifies the validated Podman socket's API version and inventories its containers and staging volumes.
+The agent uses the full readiness check if the socket changes or an inventory check fails.
+Podman returns the workload container ID to the supervisor in a private file.
+The agent checks the removal receipt for that ID before it confirms cleanup.
+The agent can upload verified staging output while it removes the workspace.
+Completion requires successful upload and cleanup.
+
+On Podman, the agent can import and export a claim archive through one attached helper session.
+The helper confirms the archive import before execution and confirms export before completion.
+After Podman confirms the successful workload exited its private PID namespace, export can begin during workload removal.
+The agent validates and uploads the archive after it confirms workload removal.
+The agent fails a claim if the staging helper is unavailable.
+The agent removes both the workload and the staging helper before completion.
 
 V3 immutable steps add `execution_mode`, `container_image`, and `variable_names`.
 Missing mode means host. Host steps reject images; container steps require an

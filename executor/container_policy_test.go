@@ -110,7 +110,7 @@ func testContainerPolicyHelpers(t *testing.T, runtime agentproto.ContainerRuntim
 	t.Helper()
 	runner, directory := policyContainerFixture(t, runtime, policy)
 	for _, readOnly := range []bool{false, true} {
-		stage, err := runner.newStage(t.Context(), bytes.NewReader(stageTestArchive(t).Bytes()), readOnly)
+		stage, err := runner.newStage(t.Context(), bytes.NewReader(stageTestArchive(t).Bytes()), readOnly, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

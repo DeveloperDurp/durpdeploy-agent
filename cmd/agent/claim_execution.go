@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -40,8 +41,10 @@ func executeClaim(
 	if err := payload.validateExecution(client.SupportsStep); err != nil {
 		return err
 	}
-	if err := client.ValidateExecutionReady(ctx); err != nil {
-		return err
+	if container := client.ContainerExecutor(); container != nil {
+		if err := container.CheckIdle(ctx); err != nil {
+			return err
+		}
 	}
 	slog.Info(
 		"deployment received",
@@ -102,6 +105,7 @@ func executeClaim(
 
 	environment, secrets, err := payload.environment()
 	var stage *jobStaging
+	var output *os.File
 	if err == nil && payload.Release.Staging {
 		stage, err = newJobStaging(executionCtx, client, claim)
 	}
@@ -181,9 +185,21 @@ func executeClaim(
 			err = executor.ExecuteSteps(executionCtx, config)
 		}
 		if err == nil && stage != nil {
-			err = stage.publish(executionCtx, client, claim)
+			output, err = stage.prepareOutput(executionCtx)
 		}
 	}
+	// Only the verified, unlinked file is needed for upload. Keep the claim
+	// alive until both the upload and all independent cleanup have finished.
+	var upload chan error
+	if output != nil {
+		upload = make(chan error, 1)
+		go func() {
+			_, uploadErr := client.Staging(executionCtx, claim, output)
+			upload <- errors.Join(uploadErr, output.Close())
+		}()
+	}
+	flushed := make(chan error, 1)
+	go func() { flushed <- logs.Flush(ctx) }()
 	if stage != nil && errors.Is(err, runner.ErrHostProcessCleanup) {
 		// A failed supervisor requires service-wide process cleanup on restart.
 		err = errors.Join(
@@ -197,9 +213,12 @@ func executeClaim(
 			stage.close(context.WithoutCancel(executionCtx), client, claim),
 		)
 	}
+	if upload != nil {
+		err = errors.Join(err, <-upload)
+	}
 	cancel()
 	<-heartbeatDone
-	if flushErr := logs.Flush(ctx); flushErr != nil && err == nil {
+	if flushErr := <-flushed; flushErr != nil && err == nil {
 		err = errors.Join(runner.ErrLogDelivery, flushErr)
 	}
 	cancelMu.Lock()

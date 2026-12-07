@@ -61,7 +61,7 @@ func (client *Client) sendStatus(
 	}
 	for attempt := 0; ; attempt++ {
 		if path == agentproto.PollPath && client.container != nil {
-			if err := client.container.Ready(ctx); err != nil {
+			if err := client.container.CheckIdle(ctx); err != nil {
 				return 0, err
 			}
 		}

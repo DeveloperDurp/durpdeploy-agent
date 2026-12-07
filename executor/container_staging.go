@@ -25,12 +25,19 @@ const (
 	stageReadOnly
 )
 
+type ownedStage struct {
+	access  stageAccess
+	session *stagingSession
+}
+
 type ContainerStage struct {
 	Volume   string
 	volume   string
 	keeper   string
+	keeperID string
 	importer string
 	runner   *ContainerExecutor
+	session  *stagingSession
 }
 
 // NewStage imports verified input into a bounded deployment-private volume.
@@ -38,7 +45,22 @@ func (r *ContainerExecutor) NewStage(
 	ctx context.Context,
 	source io.Reader,
 ) (stage *ContainerStage, result error) {
-	return r.newStage(ctx, source, false)
+	return r.newStage(ctx, source, false, nil)
+}
+
+// NewClaimStage imports and exports one verified, single-step claim archive.
+// The successful attempt seals the workspace. Use NewStage for multiple jobs.
+// The caller owns Close even if this function returns an error.
+func (r *ContainerExecutor) NewClaimStage(
+	ctx context.Context, source *os.File,
+) (*ContainerStage, error) {
+	if source == nil {
+		return nil, ErrInvalidStepExecution
+	}
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return r.newStage(ctx, source, false, source)
 }
 
 // NewArtifactStage imports a verified package TAR and removes its writable
@@ -48,13 +70,14 @@ func (r *ContainerExecutor) NewArtifactStage(
 	ctx context.Context,
 	source io.Reader,
 ) (*ContainerStage, error) {
-	return r.newStage(ctx, source, true)
+	return r.newStage(ctx, source, true, nil)
 }
 
 func (r *ContainerExecutor) newStage(
 	ctx context.Context,
 	source io.Reader,
 	readOnly bool,
+	claimArchive *os.File,
 ) (stage *ContainerStage, result error) {
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -72,6 +95,9 @@ func (r *ContainerExecutor) newStage(
 	}
 	r.mu.Lock()
 	defer func() {
+		if result != nil {
+			r.reconcile = true
+		}
 		r.mu.Unlock()
 		if result != nil {
 			result = errors.Join(
@@ -80,13 +106,16 @@ func (r *ContainerExecutor) newStage(
 			)
 		}
 	}()
-	if _, err := r.command(ctx, "image", "inspect", stagingHelperImage).
-		Output(); err != nil {
-		if err := r.command(ctx, "pull", quietFlag, stagingHelperImage).
-			Run(); err != nil {
-			return stage, err
+	if _, ok := r.podmanInspectImage(ctx, stagingHelperImage); !ok {
+		if _, err := r.command(ctx, "image", "inspect", stagingHelperImage).
+			Output(); err != nil {
+			if err := r.command(ctx, "pull", quietFlag, stagingHelperImage).
+				Run(); err != nil {
+				return stage, err
+			}
 		}
 	}
+	options := fmt.Sprintf("noexec,nosuid,nodev,size=%d,nr_inodes=%d,uid=65534,gid=65534,mode=0755", capacity, 2*(entries+1))
 	args := []string{
 		"volume",
 		"create",
@@ -94,34 +123,29 @@ func (r *ContainerExecutor) newStage(
 		"--driver=local",
 		"--opt=type=tmpfs",
 		"--opt=device=tmpfs",
-		fmt.Sprintf(
-			"--opt=o=noexec,nosuid,nodev,size=%d,nr_inodes=%d,uid=65534,gid=65534,mode=0755",
-			capacity,
-			// Allow security attributes in the tmpfs inode quota.
-			2*(entries+1),
-		),
+		"--opt=o=" + options,
 		name,
 	}
 	if err := r.command(ctx, args...).Run(); err != nil {
 		return stage, err
 	}
-	if err := stage.startKeeper(ctx, importer, "rw", capacity); err != nil {
-		return stage, err
+	imported := false
+	if claimArchive != nil && r.nativePodman() && r.policy.Container.HelperPIDs >= 4 {
+		var err error
+		imported, err = stage.startStagingSession(ctx, claimArchive, capacity)
+		if err != nil {
+			return stage, err
+		}
 	}
-	command := r.command(
-		ctx,
-		"exec",
-		"--interactive",
-		importer,
-		"tar",
-		"-xf",
-		"-",
-		"-C",
-		"/stage",
-	)
-	command.Stdin = source
-	if err := command.Run(); err != nil {
-		return stage, err
+	if !imported {
+		if err := stage.startKeeper(ctx, importer, "rw", capacity); err != nil {
+			return stage, err
+		}
+		if !emptyClaimArchive(claimArchive) {
+			if err := stage.importArchive(ctx, importer, source); err != nil {
+				return stage, err
+			}
+		}
 	}
 	if readOnly {
 		// Keep tmpfs mounted throughout the handover: detaching the last user
@@ -136,15 +160,75 @@ func (r *ContainerExecutor) newStage(
 		}
 	}
 	if r.stages == nil {
-		r.stages = make(map[string]stageAccess)
+		r.stages = make(map[string]ownedStage)
 	}
 	// Register access independently of the caller-visible handle: callers may
 	// copy or overwrite that public value without changing volume permissions.
-	r.stages[name] = stageWritable
+	access := stageWritable
 	if readOnly {
-		r.stages[name] = stageReadOnly
+		access = stageReadOnly
 	}
+	r.stages[name] = ownedStage{access: access, session: stage.session}
 	return stage, nil
+}
+
+func emptyClaimArchive(file *os.File) bool {
+	if file == nil {
+		return false
+	}
+	// The canonical empty TAR is exactly two zero-padded 512-byte records.
+	var body, empty [1024]byte
+	info, err := file.Stat()
+	if err != nil || info.Size() != int64(len(body)) {
+		return false
+	}
+	_, err = file.ReadAt(body[:], 0)
+	return err == nil && body == empty
+}
+
+func (s *ContainerStage) importArchive(ctx context.Context, importer string, source io.Reader) error {
+	command := s.runner.command(
+		ctx,
+		"exec",
+		"--interactive",
+		importer,
+		"tar",
+		"-xf",
+		"-",
+		"-C",
+		"/stage",
+	)
+	if _, file := source.(*os.File); file || source == nil {
+		command.Stdin = source
+		return command.Run()
+	}
+	// An arbitrary reader can stall independently of the subprocess. Keep
+	// the relay out of Cmd.Wait so cancellation can release the stage.
+	input, relay, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = relay.Close() }()
+	command.Stdin = input
+	if err := command.Start(); err != nil {
+		return errors.Join(err, input.Close())
+	}
+	_ = input.Close()
+	copied := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(relay, source)
+		_ = relay.Close()
+		copied <- err
+	}()
+	if err := command.Wait(); err != nil {
+		return err
+	}
+	select {
+	case err := <-copied:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *ContainerExecutor) stageCapacity(readOnly bool) (int64, int64) {
@@ -156,28 +240,43 @@ func (r *ContainerExecutor) stageCapacity(readOnly bool) (int64, int64) {
 }
 
 func (s *ContainerStage) startKeeper(ctx context.Context, name, mode string, capacity int64) error {
+	args := append([]string{"run", "--detach"}, s.keeperArgs(name, mode, capacity)...)
+	return s.runKeeper(ctx, name, append(args, "--entrypoint=/usr/bin/tail", stagingHelperImage, "-f", "/dev/null"))
+}
+
+func (s *ContainerStage) runKeeper(ctx context.Context, name string, args []string) error {
+	raw, err := s.runner.command(ctx, args...).Output()
+	if id := strings.TrimSpace(string(raw)); err == nil && name == s.keeper && validPodmanID(id) && s.runner.nativePodman() {
+		s.keeperID = id
+	}
+	return err
+}
+
+func (s *ContainerStage) keeperArgs(name, mode string, capacity int64) []string {
 	mount := s.volume + ":/stage:" + mode + ",nocopy"
 	if s.runner.runtime == agentproto.RuntimePodman {
 		mount += ",noexec,nosuid,nodev,z"
 	}
-	return s.runner.command(ctx,
-		"run", "--detach", "--pull=never", "--name="+name,
-		"--label=io.durpdeploy.agent="+s.runner.namespace,
+	return []string{
+		"--pull=never", "--name=" + name,
+		"--label=io.durpdeploy.agent=" + s.runner.namespace,
 		"--network=none", "--read-only", "--cap-drop=ALL",
 		"--security-opt=no-new-privileges", "--user=65534:65534",
 		fmt.Sprintf("--pids-limit=%d", s.runner.policy.Container.HelperPIDs),
 		fmt.Sprintf("--memory=%d", capacity+s.runner.policy.Container.HelperMemoryOverheadBytes),
-		"--cpus="+strconv.FormatFloat(s.runner.policy.Container.HelperCPUs, 'f', -1, 64),
-		"--volume="+mount, "--entrypoint=/usr/bin/tail",
-		stagingHelperImage, "-f", "/dev/null",
-	).Run()
+		"--cpus=" + strconv.FormatFloat(s.runner.policy.Container.HelperCPUs, 'f', -1, 64),
+		"--volume=" + mount,
+	}
 }
 
 func (s *ContainerStage) Export(ctx context.Context, target io.Writer) error {
 	s.runner.mu.Lock()
 	defer s.runner.mu.Unlock()
-	if s.runner.stages[s.volume] == 0 {
+	if s.runner.stages[s.volume].access == 0 {
 		return ErrInvalidStepExecution
+	}
+	if s.session != nil {
+		return s.session.export(ctx, target, s.runner.policy.Staging.ArchiveBytes)
 	}
 	command := s.runner.command(
 		ctx,
@@ -213,13 +312,20 @@ func (s *ContainerStage) Close(ctx context.Context) error {
 	s.runner.mu.Lock()
 	defer s.runner.mu.Unlock()
 	delete(s.runner.stages, s.volume)
+	if s.session != nil {
+		s.session.stop()
+	}
 	cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var err error
 	if s.importer != "" {
 		err = s.runner.remove(cleanupCtx, s.importer)
 	}
-	err = errors.Join(err, s.runner.remove(cleanupCtx, s.keeper))
+	if s.keeperID != "" {
+		err = errors.Join(err, s.runner.removePodmanID(cleanupCtx, s.keeperID))
+	} else {
+		err = errors.Join(err, s.runner.remove(cleanupCtx, s.keeper))
+	}
 	volumes, listErr := s.runner.command(cleanupCtx, "volume", "ls", quietFlag, "--filter=label=io.durpdeploy.agentstage="+s.runner.namespace).
 		Output()
 	if listErr != nil {
@@ -229,12 +335,16 @@ func (s *ContainerStage) Close(ctx context.Context) error {
 		if name != s.volume {
 			continue
 		}
-		if s.runner.command(cleanupCtx, "volume", "rm", "--force", s.volume).
-			Run() != nil {
+		output, removeErr := s.runner.command(cleanupCtx, "volume", "rm", s.volume).
+			Output()
+		if removeErr != nil {
 			err = errors.Join(
 				err,
 				fmt.Errorf("remove staging volume: %w", ErrContainerCleanup),
 			)
+		}
+		if removeErr == nil && strings.TrimSpace(string(output)) == s.volume {
+			return s.recordCleanup(err)
 		}
 	}
 	remaining, verifyErr := s.runner.command(cleanupCtx, "volume", "ls", quietFlag, "--filter=label=io.durpdeploy.agentstage="+s.runner.namespace).Output()
@@ -246,6 +356,10 @@ func (s *ContainerStage) Close(ctx context.Context) error {
 			err = errors.Join(err, ErrContainerCleanup)
 		}
 	}
+	return s.recordCleanup(err)
+}
+
+func (s *ContainerStage) recordCleanup(err error) error {
 	if err != nil {
 		s.runner.cleanupErr = err
 	}
@@ -259,7 +373,7 @@ func (r *ContainerExecutor) cleanStagingVolumes(ctx context.Context) error {
 		return fmt.Errorf("list staging volumes: %w", ErrContainerCleanup)
 	}
 	for _, name := range strings.Fields(string(output)) {
-		if err := r.command(ctx, "volume", "rm", "--force", name).
+		if err := r.command(ctx, "volume", "rm", name).
 			Run(); err != nil {
 			return fmt.Errorf(
 				"remove orphaned staging volume: %w",

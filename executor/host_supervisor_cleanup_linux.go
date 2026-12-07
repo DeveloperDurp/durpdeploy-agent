@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,6 +16,9 @@ import (
 
 func waitHostChildren(ctx context.Context, root int) (int, error) {
 	status, stopping := 255, false
+	exited := make(chan os.Signal, 1)
+	signal.Notify(exited, syscall.SIGCHLD)
+	defer signal.Stop(exited)
 	var deadline time.Time
 	for {
 		if stopping {
@@ -54,7 +58,17 @@ func waitHostChildren(ctx context.Context, root int) (int, error) {
 		if !stopping && ctx.Err() != nil {
 			stopping, deadline = true, time.Now().Add(hostCleanupTimeout)
 		}
-		time.Sleep(10 * time.Millisecond)
+		if stopping {
+			select {
+			case <-exited:
+			case <-time.After(10 * time.Millisecond):
+			}
+		} else {
+			select {
+			case <-exited:
+			case <-ctx.Done():
+			}
+		}
 	}
 }
 

@@ -93,7 +93,7 @@ os.remove('/tmp/fill')
 
 func testLiveHelperPolicy(t *testing.T, runner *ContainerExecutor, policy resourcepolicy.Container, readOnly bool) {
 	t.Helper()
-	stage, err := runner.newStage(t.Context(), stageTestArchive(t), readOnly)
+	stage, err := runner.newStage(t.Context(), stageTestArchive(t), readOnly, nil)
 	if stage != nil {
 		t.Cleanup(func() { closeLiveArtifact(t, stage) })
 	}

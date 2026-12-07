@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -38,17 +39,21 @@ type ContainerConfig struct {
 // Construct it only for explicit container opt-in. Socket access is never granted
 // or repaired here; the operator must supply it.
 type ContainerExecutor struct {
-	runtime    agentproto.ContainerRuntime
-	binary     string
-	socketURL  string
-	socketPath string
-	namespace  string
-	hostname   string
-	clientHome string
-	mu         sync.Mutex
-	cleanupErr error
-	stages     map[string]stageAccess
-	policy     resourcepolicy.Limits
+	runtime       agentproto.ContainerRuntime
+	binary        string
+	socketURL     string
+	socketPath    string
+	namespace     string
+	hostname      string
+	clientHome    string
+	runtimeClient *http.Client
+	podmanVersion string
+	socketInfo    os.FileInfo
+	mu            sync.Mutex
+	cleanupErr    error
+	reconcile     bool
+	stages        map[string]ownedStage
+	policy        resourcepolicy.Limits
 }
 
 // NewContainerExecutorWithPolicy validates and captures container resource values.
@@ -164,6 +169,25 @@ func (r *ContainerExecutor) command(
 	return cmd
 }
 
+// CheckIdle rechecks the selected runtime and inventories owned resources
+// before polling and starting a claim. Each workload verifies its PID
+// controller against current full runtime information immediately before launch.
+func (r *ContainerExecutor) CheckIdle(ctx context.Context) error {
+	r.mu.Lock()
+	ready := false
+	if !r.reconcile && r.cleanupErr == nil && len(r.stages) == 0 && r.nativePodman() {
+		probe, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		ready = r.podmanAPIMatches(probe) && r.emptyInventory(probe) &&
+			r.runtimeSocketMatches()
+		cancel()
+	}
+	r.mu.Unlock()
+	if ready {
+		return nil
+	}
+	return r.Ready(ctx)
+}
+
 // Ready validates the runtime and confirms removal of this agent's orphaned
 // attempts. A failed check stops polling; a later successful check allows recovery.
 func (r *ContainerExecutor) Ready(ctx context.Context) error {
@@ -171,23 +195,11 @@ func (r *ContainerExecutor) Ready(ctx context.Context) error {
 	defer r.mu.Unlock()
 	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	info, err := os.Stat(r.socketPath)
-	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf(
-			"check configured runtime socket and service access: %w",
-			ErrContainerUnavailable,
-		)
-	}
-	raw, err := r.command(checkCtx, "info", "--format", "{{json .}}").Output()
-	if err != nil {
-		return fmt.Errorf(
-			"check runtime socket access: %w",
-			ErrContainerUnavailable,
-		)
-	}
-	if err := r.validateRuntimeInfo(raw); err != nil {
+	if err := r.checkRuntime(checkCtx); err != nil {
+		r.reconcile = true
 		return err
 	}
+	r.reconcile = true
 	ids, err := r.ownedContainers(checkCtx)
 	if err != nil {
 		return err
@@ -202,7 +214,6 @@ func (r *ContainerExecutor) Ready(ctx context.Context) error {
 		r.cleanupErr = err
 		return err
 	}
-	clear(r.stages)
 	remaining, err := r.ownedContainers(checkCtx)
 	if err != nil || len(remaining) != 0 {
 		r.cleanupErr = fmt.Errorf(
@@ -211,7 +222,31 @@ func (r *ContainerExecutor) Ready(ctx context.Context) error {
 		)
 		return r.cleanupErr
 	}
+	clear(r.stages)
 	r.cleanupErr = nil
+	r.reconcile = false
+	return nil
+}
+
+func (r *ContainerExecutor) checkRuntime(ctx context.Context) error {
+	info, err := os.Stat(r.socketPath)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf(
+			"check configured runtime socket and service access: %w",
+			ErrContainerUnavailable,
+		)
+	}
+	raw, err := r.runtimeInfo(ctx)
+	if err != nil {
+		return fmt.Errorf(
+			"check runtime socket access: %w",
+			ErrContainerUnavailable,
+		)
+	}
+	if err := r.validateRuntimeInfo(raw); err != nil {
+		return err
+	}
+	r.socketInfo = info
 	return nil
 }
 
@@ -238,9 +273,27 @@ func (r *ContainerExecutor) remove(ctx context.Context, name string) error {
 			name,
 		}
 	}
+	removed, removeErr := r.command(ctx, args...).Output()
+	if removeErr == nil {
+		// Docker returns the name and Podman returns the container ID.
+		value := strings.TrimSpace(string(removed))
+		if value == name {
+			return nil
+		}
+		if len(value) == 64 && !validPodmanID(name) {
+			if _, err := hex.DecodeString(value); err == nil {
+				return nil
+			}
+		}
+	}
 	// A missing container is accepted only after an independent list confirms it.
-	removeErr := r.command(ctx, args...).Run()
-	raw, err := r.command(ctx, "ps", "--all", "--quiet", "--filter=name="+name).
+	filter := "--filter=name=" + name
+	if len(name) == 12 || len(name) == 64 {
+		if _, err := hex.DecodeString(name); err == nil {
+			filter = "--filter=id=" + name
+		}
+	}
+	raw, err := r.command(ctx, "ps", "--all", "--quiet", filter).
 		Output()
 	if err != nil || strings.TrimSpace(string(raw)) != "" {
 		return fmt.Errorf(

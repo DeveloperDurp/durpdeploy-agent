@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -28,8 +30,9 @@ func (r *ContainerExecutor) runAttempt(
 	if r.cleanupErr != nil {
 		return r.cleanupErr
 	}
-	if (job.stageVolume != "" && r.stages[job.stageVolume] != stageWritable) ||
-		(job.artifactVolume != "" && r.stages[job.artifactVolume] == 0) {
+	stage := r.stages[job.stageVolume]
+	if (job.stageVolume != "" && stage.access != stageWritable) ||
+		(job.artifactVolume != "" && r.stages[job.artifactVolume].access == 0) {
 		return ErrInvalidStepExecution
 	}
 	timeout := job.timeout
@@ -37,6 +40,7 @@ func (r *ContainerExecutor) runAttempt(
 	defer cancel()
 	writer.cancel = cancel
 	if err := r.requirePIDLimit(stepCtx); err != nil {
+		r.reconcile = true
 		if stepCtx.Err() != nil {
 			return stepContextError(stepCtx)
 		}
@@ -46,6 +50,7 @@ func (r *ContainerExecutor) runAttempt(
 		var err error
 		*imageID, err = r.prepareImage(stepCtx, job.containerImage)
 		if err != nil {
+			r.reconcile = true
 			if stepCtx.Err() != nil {
 				return stepContextError(stepCtx)
 			}
@@ -57,13 +62,20 @@ func (r *ContainerExecutor) runAttempt(
 		return fmt.Errorf("name attempt: %w", err)
 	}
 	name := "durpdeploy-agent-" + hex.EncodeToString(nonce)
+	cidfile := ""
+	if r.nativePodman() {
+		cidfile = filepath.Join(r.clientHome, name+".cid")
+	}
 	defer func() {
+		if result != nil {
+			r.reconcile = true
+		}
 		cleanupCtx, cleanupCancel := context.WithTimeout(
-			context.WithoutCancel(ctx),
+			context.WithoutCancel(stepCtx),
 			10*time.Second,
 		)
 		defer cleanupCancel()
-		if err := r.remove(cleanupCtx, name); err != nil {
+		if err := r.removeAttempt(cleanupCtx, name, cidfile); err != nil {
 			r.cleanupErr = err
 			result = errors.Join(result, err)
 		}
@@ -80,6 +92,9 @@ func (r *ContainerExecutor) runAttempt(
 		fmt.Sprintf("--pids-limit=%d", r.policy.Container.PIDs), "--log-driver=none",
 	}
 	if r.runtime == agentproto.RuntimePodman {
+		if cidfile != "" {
+			args = append(args, "--cidfile="+cidfile)
+		}
 		args = append(
 			args,
 			"--image-volume=ignore",
@@ -134,7 +149,6 @@ func (r *ContainerExecutor) runAttempt(
 	for _, name := range names {
 		cmd.Env = append(cmd.Env, name+"="+job.environment[name])
 	}
-	cmd.Stdin = strings.NewReader(job.scriptBody)
 	cmd.Stdout, cmd.Stderr = writer, writer
 	setPgid(cmd)
 	if err := writer.write(fmt.Sprintf(
@@ -144,6 +158,10 @@ func (r *ContainerExecutor) runAttempt(
 	)); err != nil {
 		return err
 	}
+	if stage.session != nil && !r.claimKeeperRunning(stepCtx, stage.session) {
+		return errors.New("staging keeper did not retain the claim workspace")
+	}
+	cmd.Stdin = strings.NewReader(job.scriptBody)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start container client: %w", errors.Join(err, stepContextError(stepCtx)))
 	}
@@ -178,7 +196,31 @@ func (r *ContainerExecutor) runAttempt(
 			err,
 		)
 	}
+	if stage.session != nil && cidfile != "" && stepCtx.Err() == nil {
+		raw, err := os.ReadFile(cidfile)
+		id := strings.TrimSpace(string(raw))
+		if err == nil && r.workloadExited(stepCtx, id, name) {
+			// The private PID namespace is gone. The helper may now fill its
+			// bounded output pipe while explicit attempt removal completes.
+			stage.session.requestExport()
+		}
+	}
 	return nil
+}
+
+func (r *ContainerExecutor) removeAttempt(ctx context.Context, name, cidfile string) error {
+	if cidfile != "" {
+		raw, err := os.ReadFile(cidfile)
+		if err == nil {
+			id := strings.TrimSpace(string(raw))
+			unlinkErr := os.Remove(cidfile)
+			if validPodmanID(id) {
+				return errors.Join(r.removePodmanID(ctx, id), unlinkErr)
+			}
+			return errors.Join(r.remove(ctx, name), unlinkErr)
+		}
+	}
+	return r.remove(ctx, name)
 }
 
 // Resolve mutable tags once, reject image volumes on both engines, and run the
@@ -187,6 +229,12 @@ func (r *ContainerExecutor) prepareImage(
 	ctx context.Context,
 	image string,
 ) (string, error) {
+	if inspected, ok := r.podmanInspectImage(ctx, image); ok {
+		if len(inspected.Config.Volumes) > 0 {
+			return "", fmt.Errorf("image declares writable volumes: %w", ErrInvalidStepExecution)
+		}
+		return inspected.ID, nil
+	}
 	inspect := func() ([]byte, error) { return r.command(ctx, "image", "inspect", image).Output() }
 	raw, err := inspect()
 	if err != nil {

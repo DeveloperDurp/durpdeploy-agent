@@ -70,7 +70,7 @@ func (s *jobStaging) configure(
 	config *runner.ExecutionConfig,
 ) error {
 	if config.Steps[0].ExecutionMode == agentproto.ExecutionContainer {
-		container, err := executor.NewStage(ctx, s.input)
+		container, err := executor.NewClaimStage(ctx, s.input)
 		s.container = container
 		if err != nil {
 			return err
@@ -85,43 +85,42 @@ func (s *jobStaging) configure(
 	return nil
 }
 
-func (s *jobStaging) publish(
-	ctx context.Context,
-	client *agentclient.Client,
-	claim agentproto.PollResponse,
-) (result error) {
+func (s *jobStaging) prepareOutput(ctx context.Context) (_ *os.File, result error) {
 	file, err := os.CreateTemp(filepath.Dir(s.directory), "output-*.tar")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { result = errors.Join(result, file.Close()) }()
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, file.Close())
+		}
+	}()
 	if err := os.Remove(file.Name()); err != nil {
-		return err
+		return nil, err
 	}
 	if s.container != nil {
 		if err := s.container.Export(ctx, file); err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		current, err := os.Lstat(s.directory)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !os.SameFile(s.original, current) || !current.IsDir() {
-			return staging.ErrInvalid
+			return nil, staging.ErrInvalid
 		}
 		if err := staging.PackWithPolicy(ctx, s.directory, file, s.policy); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return err
+		return nil, err
 	}
 	if err := staging.UnpackWithPolicy(ctx, file, "", s.policy); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = client.Staging(ctx, claim, file)
-	return err
+	return file, nil
 }
 
 func (s *jobStaging) close(
