@@ -3,9 +3,19 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
+
+const minPodmanMajorVersion = 5
+
+func podmanVersionSupported(version string) bool {
+	major, _, _ := strings.Cut(version, ".")
+	value, err := strconv.Atoi(major)
+	return err == nil && value >= minPodmanMajorVersion
+}
 
 func (r *ContainerExecutor) validateRuntimeInfo(raw []byte) error {
 	var info struct {
@@ -29,10 +39,19 @@ func (r *ContainerExecutor) validateRuntimeInfo(raw []byte) error {
 			ErrContainerUnavailable,
 		)
 	}
-	r.hostname = info.Name
 	if r.runtime == agentproto.RuntimePodman {
+		if !podmanVersionSupported(info.Version.APIVersion) {
+			return fmt.Errorf(
+				"require podman %d or newer (got %q): %w",
+				minPodmanMajorVersion,
+				info.Version.APIVersion,
+				ErrContainerUnavailable,
+			)
+		}
 		r.hostname = info.Host.Hostname
 		r.podmanVersion = info.Version.APIVersion
+	} else {
+		r.hostname = info.Name
 	}
 	if r.runtimeClient == nil && (info.ServerVersion != "" || info.Version.APIVersion != "") {
 		r.runtimeClient = newRuntimeClient(r.socketPath)

@@ -62,7 +62,9 @@ func (r *ContainerExecutor) runtimeInfo(ctx context.Context) ([]byte, error) {
 }
 
 func (r *ContainerExecutor) podmanAPIMatches(ctx context.Context) bool {
-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, "http://runtime/_ping", nil)
+	probe, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	request, err := http.NewRequestWithContext(probe, http.MethodHead, "http://runtime/_ping", nil)
 	if err != nil {
 		return false
 	}

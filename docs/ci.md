@@ -52,9 +52,9 @@ they do not need Docker or rootless Podman. Image publication waits for all thre
   exception. Run `bash scripts/ci/go-check.sh lint` locally with that version
   installed, or use its Harbor-proxied image.
 - `vulnerability` runs govulncheck `v1.9.0` against `./...` and the Go standard
-  library using the job's Go `1.26.11` toolchain and the current Go vulnerability
+  library using the job's Go `1.26.12` toolchain and the current Go vulnerability
   database. Reachable vulnerabilities or scan errors fail the job. Run
-  `bash scripts/ci/go-check.sh vulnerability` locally with Go 1.26.11 or newer.
+  `bash scripts/ci/go-check.sh vulnerability` locally with Go 1.26.12 or newer.
 - `fuzz` runs 30 seconds per target with two workers: protocol decoding,
   ZIP extraction, and encrypted payload opening. It checks strict JSON
   boundaries, staging confinement/cleanup, and recipient/deployment binding
@@ -83,7 +83,7 @@ files are classified as tests, while the helpers stay in measured sources.
 Native reports work with GitLab Community Edition/Free. The `test` job writes
 JUnit results from its existing race, unit and subprocess runs. The always-enabled
 `coverage` job writes JUnit results from its existing full Go suite and Python tests, using
-pinned gotestsum `v1.13.0` and Fedora's pytest. CI-only Go tools and their
+pinned gotestsum `v1.13.0` and Ubuntu's pytest. CI-only Go tools and their
 transitive dependencies are locked in `.gitlab/ci/go.mod` and `go.sum`, and
 installed with `-mod=readonly`. Report generation reuses the test
 executions in those jobs; coverage also runs on refs where SonarCloud is omitted.

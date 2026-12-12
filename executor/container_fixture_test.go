@@ -21,6 +21,15 @@ func containerFixture(
 	if err != nil {
 		t.Fatal(err)
 	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
 	t.Cleanup(func() {
 		if err := listener.Close(); err != nil {
 			t.Error(err)
@@ -47,7 +56,7 @@ info)
    exec /usr/bin/sleep 30
  fi
  if [[ -e "$fixture/runtime-info" ]]; then cat "$fixture/runtime-info"; exit; fi
- printf '%%s' '{"Name":"physical-docker","OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"host":{"hostname":"physical-podman","os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
+ printf '%%s' '{"Name":"physical-docker","OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"version":{"APIVersion":"5.7.0"},"host":{"hostname":"physical-podman","os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
 ps)
  [[ ! -e "$fixture/owned" ]] || printf '%%s\n' owned
  ;;

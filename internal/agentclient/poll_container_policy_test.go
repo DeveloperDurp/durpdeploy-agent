@@ -30,7 +30,7 @@ func checkPollContainerOverride(t *testing.T, runtime agentproto.ContainerRuntim
 	const script = `#!/bin/sh
 while [ "${1#--}" != "$1" ]; do shift; done
 case "$1" in
-info) echo '{"OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"host":{"os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
+info) echo '{"OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"version":{"APIVersion":"5.7.0"},"host":{"os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
 ps|volume) exit 0 ;;
 *) exit 2 ;;
 esac

@@ -20,9 +20,9 @@ func TestContainer_PID_limit_is_required_only_when_launching_steps(t *testing.T)
 		{"Docker default seccomp", agentproto.RuntimeDocker, `{"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=default"]}`, true},
 		{"Docker missing PID support", agentproto.RuntimeDocker, `{}`, false},
 		{"Docker disabled PID support", agentproto.RuntimeDocker, `{"PidsLimit":false}`, false},
-		{"Podman PID delegation only", agentproto.RuntimePodman, `{"host":{"cgroupControllers":["pids"]}}`, true},
-		{"Podman missing PID support", agentproto.RuntimePodman, `{}`, false},
-		{"Podman absent PID delegation", agentproto.RuntimePodman, `{"host":{"cgroupControllers":["cpu","memory"]}}`, false},
+		{"Podman PID delegation only", agentproto.RuntimePodman, `{"version":{"APIVersion":"5.7.0"},"host":{"cgroupControllers":["pids"]}}`, true},
+		{"Podman missing PID support", agentproto.RuntimePodman, `{"version":{"APIVersion":"5.7.0"}}`, false},
+		{"Podman absent PID delegation", agentproto.RuntimePodman, `{"version":{"APIVersion":"5.7.0"},"host":{"cgroupControllers":["cpu","memory"]}}`, false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			// Given: the runtime permits startup regardless of capability metadata.
@@ -74,7 +74,11 @@ func TestContainer_PID_limit_support_is_rechecked_for_retries(t *testing.T) {
 		t.Run(string(runtime), func(t *testing.T) {
 			// Given: PID support is withdrawn after the first attempt starts.
 			runner, directory := containerFixture(t, runtime)
-			if err := os.WriteFile(filepath.Join(directory, "runtime-info-after-run"), []byte(`{}`), 0o600); err != nil {
+			info := `{}`
+			if runtime == agentproto.RuntimePodman {
+				info = `{"version":{"APIVersion":"5.7.0"}}`
+			}
+			if err := os.WriteFile(filepath.Join(directory, "runtime-info-after-run"), []byte(info), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(directory, "run-fail"), nil, 0o600); err != nil {

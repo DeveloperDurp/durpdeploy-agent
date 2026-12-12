@@ -169,12 +169,12 @@ func TestContainer_startup_accepts_runtime_info_without_capability_checks(t *tes
 		{
 			name:    "Podman missing capabilities",
 			runtime: agentproto.RuntimePodman,
-			info:    `{"host":{"hostname":"podman-host"}}`,
+			info:    `{"version":{"APIVersion":"5.7.0"},"host":{"hostname":"podman-host"}}`,
 		},
 		{
 			name:    "Podman unsupported capabilities",
 			runtime: agentproto.RuntimePodman,
-			info:    `{"host":{"hostname":"podman-host","os":"windows","cgroupControllers":[],"security":{"seccompEnabled":false,"seccompProfilePath":"unconfined"}}}`,
+			info:    `{"version":{"APIVersion":"5.7.0"},"host":{"hostname":"podman-host","os":"windows","cgroupControllers":[],"security":{"seccompEnabled":false,"seccompProfilePath":"unconfined"}}}`,
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -216,5 +216,34 @@ func TestContainer_preflight_rejects_unusable_runtime_info(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestContainer_preflight_requires_podman_5(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		info    string
+		wantErr error
+	}{
+		{"podman 4.9.3", `{"version":{"APIVersion":"4.9.3"},"host":{"hostname":"podman-host"}}`, ErrContainerUnavailable},
+		{"podman 3.4.4", `{"version":{"APIVersion":"3.4.4"},"host":{"hostname":"podman-host"}}`, ErrContainerUnavailable},
+		{"missing version", `{"host":{"hostname":"podman-host"}}`, ErrContainerUnavailable},
+		{"invalid version", `{"version":{"APIVersion":"next"},"host":{"hostname":"podman-host"}}`, ErrContainerUnavailable},
+		{"podman 5.0.0", `{"version":{"APIVersion":"5.0.0"},"host":{"hostname":"podman-host"}}`, nil},
+		{"podman 5.7.0", `{"version":{"APIVersion":"5.7.0"},"host":{"hostname":"podman-host"}}`, nil},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			runner, directory := containerFixture(t, agentproto.RuntimePodman)
+			if err := os.WriteFile(filepath.Join(directory, "runtime-info"), []byte(scenario.info), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := runner.Ready(t.Context())
+			if !errors.Is(err, scenario.wantErr) {
+				t.Fatalf("Ready() = %v, want %v", err, scenario.wantErr)
+			}
+			if scenario.wantErr != nil && runner.hostname != "physical-podman" {
+				t.Fatalf("rejected preflight overwrote hostname to %q", runner.hostname)
+			}
+		})
 	}
 }

@@ -41,11 +41,13 @@ DURPDEPLOY_AGENT_CONTAINER_RUNTIME=docker
 DURPDEPLOY_AGENT_CONTAINER_SOCKET=unix:///var/run/docker.sock
 ```
 
-Select `podman` and its existing local Unix socket for Podman. TCP and SSH
+Select `podman` and its existing local Unix socket for Podman. Podman container
+execution requires Podman 5 or newer. TCP and SSH
 endpoints are rejected. Install the selected client for a native agent. The
 agent image contains both clients, but mounts no socket by default.
 
-Runtime preflight checks socket connectivity and cleanup recovery. It does not
+Runtime preflight checks socket connectivity, Podman 5+ version support, and
+cleanup recovery. It does not
 gate startup on the reported operating system, seccomp profile, or CPU/memory/PID
 capabilities. Runtime access or cleanup failures are logged and block polling
 until recovery. PID-controller support is checked before each container attempt

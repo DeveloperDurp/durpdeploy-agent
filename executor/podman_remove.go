@@ -7,8 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
@@ -47,10 +45,8 @@ func validPodmanID(id string) bool {
 }
 
 func (r *ContainerExecutor) nativePodman() bool {
-	version, _, _ := strings.Cut(r.podmanVersion, ".")
-	major, err := strconv.Atoi(version)
 	return r.runtime == agentproto.RuntimePodman && r.runtimeClient != nil &&
-		err == nil && major >= 5 && r.runtimeSocketMatches()
+		podmanVersionSupported(r.podmanVersion) && r.runtimeSocketMatches()
 }
 
 // Podman's remote CLI synchronizes all containers before resolving a removal

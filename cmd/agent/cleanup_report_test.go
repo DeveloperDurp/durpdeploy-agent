@@ -69,7 +69,7 @@ func testCleanupReplay(t *testing.T, change string, phase claimPhase) {
 while [[ "$1" == --* ]]; do shift; done
 case "$1" in
 volume) ;;
-info) printf '%s' '{"OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"host":{"os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
+info) printf '%s' '{"OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"version":{"APIVersion":"5.7.0"},"host":{"os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
 ps) ;;
 *) exit 2 ;;
 esac

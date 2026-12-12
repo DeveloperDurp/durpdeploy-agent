@@ -1,6 +1,6 @@
 module gitlab.durp.info/durfy/apps/durp-deploy-agent/ci-tools
 
-go 1.26.11
+go 1.26.12
 
 tool (
 	github.com/boumenot/gocover-cobertura
