@@ -85,7 +85,7 @@ ci-tools:
 
 lint:
   extends: .go-check
-  image: harbor.durp.info/dockerhub/golangci/golangci-lint:v2.15.0
+  image: harbor.durp.info/dockerhub/golangci/golangci-lint:v2.16.0
   script:
     - bash scripts/ci/go-check.sh lint
 
