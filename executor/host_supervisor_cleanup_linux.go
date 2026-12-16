@@ -72,6 +72,13 @@ func waitHostChildren(ctx context.Context, root int) (int, error) {
 	}
 }
 
+func skipHostProcessStat(err error) bool {
+	// A process can exit before open (ENOENT) or before read (ESRCH).
+	// Wait4 still has to confirm that no children remain.
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) ||
+		errors.Is(err, os.ErrPermission)
+}
+
 func killHostChildren() error {
 	processes, err := os.ReadDir("/proc")
 	if err != nil {
@@ -84,7 +91,7 @@ func killHostChildren() error {
 			continue
 		}
 		data, err := os.ReadFile("/proc/" + process.Name() + "/stat")
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		if skipHostProcessStat(err) {
 			continue
 		}
 		if err != nil {

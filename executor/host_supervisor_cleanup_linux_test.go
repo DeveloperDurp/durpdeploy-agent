@@ -12,6 +12,23 @@ import (
 	"time"
 )
 
+func TestHostProcessStatReadDuringExit(t *testing.T) {
+	for _, tc := range []struct {
+		err  syscall.Errno
+		skip bool
+	}{
+		{syscall.ENOENT, true},
+		{syscall.ESRCH, true},
+		{syscall.EACCES, true},
+		{syscall.EIO, false},
+	} {
+		err := &os.PathError{Op: "read", Path: "/proc/123/stat", Err: tc.err}
+		if skipHostProcessStat(err) != tc.skip {
+			t.Errorf("%v: expected skip=%t", err, tc.skip)
+		}
+	}
+}
+
 func TestHostChildShutdownPreservesExitStatus(t *testing.T) {
 	for _, scenario := range []struct {
 		name   string
