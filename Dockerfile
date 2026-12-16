@@ -31,7 +31,7 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH bash scripts/build_agent.sh -trimpath \
     -o /out/durpdeploy-agent
 
-FROM harbor.durp.info/dockerhub/library/alpine:3.24
+FROM harbor.durp.info/dockerhub/library/alpine:3.25
 
 COPY third_party/go-yaml /usr/share/licenses/durpdeploy-agent/go-yaml/
 
