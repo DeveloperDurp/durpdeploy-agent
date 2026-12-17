@@ -165,7 +165,7 @@ image-amd64:
 image-scan:
   stage: quality
   image:
-    name: harbor.durp.info/github/aquasecurity/trivy:0.76.0
+    name: harbor.durp.info/github/aquasecurity/trivy:0.77.0
     entrypoint: ['']
   needs: [image-amd64]
   timeout: 15m
