@@ -1,6 +1,6 @@
 # syntax=harbor.durp.info/dockerhub/docker/dockerfile:1
 # Agent-only image: compile no server binary or web assets.
-FROM --platform=$BUILDPLATFORM harbor.durp.info/dockerhub/library/golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM harbor.durp.info/dockerhub/library/golang:1.27-alpine AS builder
 
 # hadolint ignore=DL3018
 RUN apk add --no-cache bash
