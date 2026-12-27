@@ -94,7 +94,7 @@ func TestMirrorRejectsWritesAndMalformedRepositories(t *testing.T) {
 		{http.MethodGet, "/v2/../private/manifests/latest", http.StatusBadRequest},
 		{http.MethodGet, "/v2//manifests/latest", http.StatusBadRequest},
 		{http.MethodGet, "/service/token", http.StatusNotFound},
-		{http.MethodGet, "/v2/", http.StatusOK},
+		{http.MethodHead, "/v2/", http.StatusOK},
 	} {
 		t.Run(test.method+test.path, func(t *testing.T) {
 			response := httptest.NewRecorder()
@@ -107,16 +107,20 @@ func TestMirrorRejectsWritesAndMalformedRepositories(t *testing.T) {
 }
 
 func TestMirrorFailsWhenHarborCannotAuthorize(t *testing.T) {
-	for _, body := range []string{`{}`, `not-json`, strings.Repeat("x", (1<<20)+1)} {
+	for _, body := range []string{`{}`, `not-json`, strings.Repeat(" ", 1<<20) + `{"token":"opaque"}`} {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/service/token" {
+				t.Errorf("unexpected proxied request: %s", r.URL.Path)
+				return
+			}
 			_, _ = io.WriteString(w, body)
 		}))
 		target, _ := url.Parse(upstream.URL)
 		response := httptest.NewRecorder()
 		mirror(target, upstream.Client()).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v2/library/alpine/manifests/latest", nil))
 		upstream.Close()
-		if response.Code != http.StatusBadGateway {
-			t.Fatalf("status = %d", response.Code)
+		if response.Code != http.StatusBadGateway || response.Body.String() != "Harbor token unavailable\n" {
+			t.Fatalf("response = %d %q", response.Code, response.Body.String())
 		}
 	}
 }

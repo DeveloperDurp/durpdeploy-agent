@@ -55,6 +55,8 @@ case "${1:?}" in
     gotestsum --format standard-verbose --junitfile .ci/junit/race.xml -- \
       -race -shuffle=on -count=1 ./artifact ./protocol ./executor \
       ./configuration ./resourcepolicy ./internal/agentclient ./cmd/agent
+    # GitLab can leave the unit world-writable. Verify it with the installed mode.
+    chmod 0644 systemd/durpdeploy-agent.service
     make check GO_TEST='gotestsum --format standard-verbose --junitfile .ci/junit/make-$@.xml --'
     make build
     ;;

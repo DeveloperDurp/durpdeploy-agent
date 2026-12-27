@@ -37,9 +37,7 @@ PY
 assert_rejected 'privileged=true' 'compose.yml enables privileged mode'
 assert_rejected 'privileged="true"' 'compose.yml enables privileged mode'
 assert_rejected 'pid=host' 'compose.yml shares the host PID namespace'
-assert_rejected 'pid="host"' 'compose.yml shares the host PID namespace'
 assert_rejected 'network_mode=host' 'compose.yml shares the host network'
-assert_rejected 'network_mode="host"' 'compose.yml shares the host network'
 assert_rejected 'read_only=false' 'compose.yml permits a writable image root'
 assert_rejected 'read_only="false"' 'compose.yml permits a writable image root'
 for capability in SETUID setuid CAP_SETUID cap_setuid \
@@ -59,6 +57,11 @@ assert_rejected 'volumes=["/var/run/docker.sock:/var/run/docker.sock"]' \
 	'compose.yml mounts a container socket'
 assert_rejected 'volumes=["/run/podman/podman.sock:/run/podman/podman.sock"]' \
 	'compose.yml mounts a container socket'
+
+assert_rejected 'volumes=["durpdeploy-agent-state:/var/lib/durpdeploy-agent:ro"]' \
+	'compose.yml requires writable agent state'
+assert_rejected 'volumes=[{type: volume, source: durpdeploy-agent-state, target: /var/lib/durpdeploy-agent, read_only: true}]' \
+	'compose.yml requires writable agent state'
 
 comment_fixture=$(mktemp -d)
 trap 'rm -rf "$comment_fixture"' EXIT

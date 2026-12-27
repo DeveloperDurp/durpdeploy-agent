@@ -58,8 +58,11 @@ class ImageArtifactTest(unittest.TestCase):
             try:
                 runpy.run_path(str(CHECKER), run_name="__main__")
             except SystemExit as error:
-                status = 1
-                errors.write(str(error))
+                if error.code is None or isinstance(error.code, int):
+                    status = error.code or 0
+                else:
+                    status = 1
+                    errors.write(str(error))
         return SimpleNamespace(returncode=status, stdout=output.getvalue(), stderr=errors.getvalue())
 
     def test_verified_runtime_and_publication_use_the_same_candidate(self):
@@ -96,12 +99,16 @@ class ImageArtifactTest(unittest.TestCase):
         self.assertNotEqual(self.run_checker("verify-proof").returncode, 0)
 
     def test_rejects_missing_or_duplicate_publication_architecture(self):
-        self.manifests.pop()
-        self.index()
-        self.assertNotEqual(self.run_checker().returncode, 0)
         self.manifests.append(self.manifests[0])
         self.index()
-        self.assertNotEqual(self.run_checker().returncode, 0)
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate or mismatched candidate platform", result.stderr)
+        self.manifests = self.manifests[:1]
+        self.index()
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate must retain both publication architectures", result.stderr)
 
     def test_rejects_linked_layout_and_blob_paths(self):
         path = self.root / "index.json"
@@ -123,12 +130,25 @@ class ImageArtifactTest(unittest.TestCase):
     def test_rejects_corrupt_or_unsafe_metadata_descriptors(self):
         path = self.root / "index.json"
         original = json.loads(path.read_text())
-        for field, value in [("digest", "sha256:../../escape"), ("size", 1), ("size", 4 * 1024 * 1024 + 1)]:
+        for field, value, diagnostic in [
+            ("digest", "sha256:../../escape", "unsupported OCI digest"),
+            ("size", 1, "OCI blob size mismatch"),
+        ]:
             with self.subTest(field=field, value=value):
                 index = json.loads(json.dumps(original))
                 index["manifests"][0][field] = value
                 path.write_text(json.dumps(index))
-                self.assertNotEqual(self.run_checker().returncode, 0)
+                result = self.run_checker()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+
+    def test_rejects_oversized_metadata_with_matching_descriptor(self):
+        descriptor = self.blob({"schemaVersion": 2, "manifests": self.manifests,
+                                "annotations": {"padding": "x" * (4 * 1024 * 1024)}})
+        (self.root / "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [descriptor]}))
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("oversized OCI metadata", result.stderr)
 
     def test_rejects_unsupported_layouts_and_platforms(self):
         layout = self.root / "oci-layout"

@@ -87,11 +87,13 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 	output=$(systemd-analyze verify "$unit" 2>&1)
 	status=$?
 	set -e
-	if [ "$status" -ne 0 ] && ! grep -Fq 'Command /usr/local/bin/durpdeploy-agent is not executable' <<<"$output"; then
+	missing='^(durpdeploy-agent[.]service: )?Command /usr/local/bin/durpdeploy-agent is not executable(: No such file or directory)?$'
+	if [ -n "$output" ] && grep -Evq "$missing" <<<"$output"; then
 		printf '%s\n' "$output" >&2
-		exit "$status"
+		exit 1
 	fi
 	if [ "$status" -ne 0 ]; then
+		if [ -z "$output" ]; then exit "$status"; fi
 		echo 'agent systemd contract: static PASS (agent binary is not installed)'
 	else
 		echo 'agent systemd contract: systemd-analyze PASS'

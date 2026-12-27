@@ -18,13 +18,9 @@ fi
 
 for file in compose.yml compose.example.yml; do
 	name=$(basename "$file" .yml)
-	mkdir -p "$workdir/$name/secrets"
+	mkdir "$workdir/$name"
 	cp "$root/$file" "$workdir/$name/compose.yml"
-	: > "$workdir/$name/compose.app.env"
-	: > "$workdir/$name/compose.caddy.env"
-	: > "$workdir/$name/compose.litestream.env"
 	: > "$workdir/$name/compose.agent.env"
-	printf '%s\n' placeholder > "$workdir/$name/secrets/durpdeploy_key"
 	"${compose[@]}" -f "$workdir/$name/compose.yml" config >/dev/null
 	if [ "$compose_format" = json ]; then
 		"${compose[@]}" -f "$workdir/$name/compose.yml" --profile agent config \
@@ -63,10 +59,7 @@ for path in list(root.glob("*/agent.json")) + list(root.glob("*/agent.yml")):
         fail("does not use the preselected service identity")
     if agent.get("read_only") is not True:
         fail("permits a writable image root")
-    security_opt = [
-        str(option).casefold().replace("apparmor=", "apparmor:", 1)
-        for option in agent["security_opt"]
-    ]
+    security_opt = [str(option).casefold() for option in agent["security_opt"]]
     if security_opt != ["no-new-privileges:true"]:
         fail("changes the approved security options")
     if str(agent.get("privileged", False)).lower() == "true":
@@ -85,7 +78,7 @@ for path in list(root.glob("*/agent.json")) + list(root.glob("*/agent.yml")):
                 "source": source,
                 "target": target,
                 "type": "bind" if source.startswith("/") else "volume",
-                "read_only": "ro" in options,
+                "read_only": "ro" in ",".join(options).split(","),
             }
         volumes.append(volume)
     volume_text = json.dumps(volumes).casefold()
@@ -99,6 +92,8 @@ for path in list(root.glob("*/agent.json")) + list(root.glob("*/agent.yml")):
     if len(volumes) != 1:
         fail("must have exactly one private state volume")
     state = volumes[0]
+    if state.get("read_only", False):
+        fail("requires writable agent state")
     if state["target"] != "/var/lib/durpdeploy-agent":
         fail("state volume uses the wrong target")
     if state["type"] != "volume":

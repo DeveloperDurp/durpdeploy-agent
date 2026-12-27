@@ -222,18 +222,36 @@ func testAgentBuildIdentityFleet(t *testing.T, initialOverride string) {
 		evidence := os.Getenv("DURPDEPLOY_PACKAGE_UI_EVIDENCE")
 		if evidence == "" {
 			evidence = t.TempDir()
+		} else if !filepath.IsAbs(evidence) {
+			// Relative evidence paths belong to the browser test package.
+			evidence, err = filepath.Abs(filepath.Join(browser.Dir, "internal/handler/api", evidence))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(evidence, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		phaseDir, err := os.MkdirTemp(evidence, fmt.Sprintf("%s-%d-", strings.ReplaceAll(t.Name(), "/", "-"), phase))
+		if err != nil {
+			t.Fatal(err)
 		}
 		browser.Env = append(os.Environ(),
 			"DURPDEPLOY_AGENT_FLEET_URL="+app.URL,
 			"DURPDEPLOY_AGENT_FLEET_ID="+paired.AgentID,
 			"DURPDEPLOY_AGENT_FLEET_VERSION="+want,
-			"DURPDEPLOY_PACKAGE_UI_EVIDENCE="+filepath.Join(evidence,
-				fmt.Sprintf("%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), phase)),
+			"DURPDEPLOY_PACKAGE_UI_EVIDENCE="+phaseDir,
 		)
-		if output, err := browser.CombinedOutput(); err != nil {
-			t.Fatalf("fleet browser: %v: %s", err, output)
-		} else {
-			t.Logf("fleet browser: %s", output)
+		output, err := browser.CombinedOutput()
+		if err != nil || !strings.Contains(string(output), "--- PASS: TestAgentBuildIdentityBrowserContract (") {
+			t.Fatalf("fleet browser did not pass: %v: %s", err, output)
+		}
+		t.Logf("fleet browser: %s", output)
+		for _, view := range []string{"375-list", "375-detail", "1280-list", "1280-detail"} {
+			shot := filepath.Join(phaseDir, "agent-version-"+view+".png")
+			if info, err := os.Stat(shot); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				t.Fatalf("missing or empty fleet screenshot %s: %v", shot, err)
+			}
 		}
 	}
 	assertReport(want)

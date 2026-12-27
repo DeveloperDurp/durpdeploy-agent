@@ -219,15 +219,14 @@ fi
 	test -w /tmp
 	test ! -w /
 	command -v bash
-	! command -v curl
+	if command -v curl; then exit 1; fi
 	command -v docker
 	command -v podman
-	! test -e /usr/local/bin/durpdeploy
-	! test -e /data
-	! test -S /var/run/docker.sock
+	test ! -e /usr/local/bin/durpdeploy
+	test ! -e /data
+	test ! -S /var/run/docker.sock
 	test "$(id -u)" = 10001
 	test ! -w /usr
-	test ! -w /
 	printf private > /var/lib/durpdeploy-agent/service-private
 	chmod 0600 /var/lib/durpdeploy-agent/service-private
 	for capability_set in CapInh CapPrm CapEff CapBnd CapAmb; do
@@ -248,7 +247,7 @@ test ! -w /
 	test "$(cat /sys/fs/cgroup/cpu.max)" = "100000 100000"
 EOF
 	chmod 0755 /tmp/runner-probe.sh
-	/bin/bash /tmp/runner-probe.sh
+	/bin/bash -eu /tmp/runner-probe.sh
 '
 
 help=$("$runtime" run --rm --read-only \

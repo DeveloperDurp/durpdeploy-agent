@@ -66,7 +66,31 @@ text = path.read_text().replace(
 )
 path.write_text(text)
 PY
-AGENT_SYSTEMD_UNIT="$comment_fixture/durpdeploy-agent.service" \
-	bash "$checker" >/dev/null
+export AGENT_SYSTEMD_UNIT="$comment_fixture/durpdeploy-agent.service"
+bash "$checker" >/dev/null
+
+cat > "$comment_fixture/systemd-analyze" <<'SH'
+#!/bin/sh
+if [ -n "$DIAGNOSTIC" ]; then echo "$DIAGNOSTIC" >&2; fi
+exit "$VERIFY_STATUS"
+SH
+chmod +x "$comment_fixture/systemd-analyze"
+export PATH="$comment_fixture:$PATH"
+missing='durpdeploy-agent.service: Command /usr/local/bin/durpdeploy-agent is not executable: No such file or directory'
+VERIFY_STATUS=0 DIAGNOSTIC='' bash "$checker" >/dev/null
+VERIFY_STATUS=1 DIAGNOSTIC="$missing" bash "$checker" >/dev/null
+for status in 0 1; do
+	diagnostic='unit error'
+	if [ "$status" = 1 ]; then diagnostic="$missing"$'\n'"$diagnostic"; fi
+	if output=$(VERIFY_STATUS="$status" DIAGNOSTIC="$diagnostic" bash "$checker" 2>&1); then
+		echo "agent systemd contract negative test: masked verifier error (status $status)" >&2
+		exit 1
+	fi
+	grep -Fq 'unit error' <<<"$output"
+done
+if VERIFY_STATUS=1 DIAGNOSTIC='' bash "$checker" >/dev/null 2>&1; then
+	echo 'agent systemd contract negative test: masked silent verifier failure' >&2
+	exit 1
+fi
 
 printf '%s\n' 'agent systemd contract negative test: PASS'
