@@ -100,9 +100,6 @@ func checkClaimArtifactPolicy(t *testing.T, scenario string) {
 	t.Cleanup(client.Close)
 	fixture.client = client
 	fixture.process.server.Config.Handler = withClaimPolicy(t, policy, http.HandlerFunc(fixture.handle))
-	policy.Artifact.ExtractedBytes = 1
-	policyCopy := client.ResourcePolicy()
-	policyCopy.Artifact.ExtractedBytes = 1
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_ARTIFACT_EXTRACTED_BYTES", "1")
 	claim, err := client.Poll(t.Context())
 	if err != nil {

@@ -116,21 +116,6 @@ func (payload deploymentPayload) validateExecution(
 	return nil
 }
 
-func (payload deploymentPayload) validateInterpreters(
-	supports func(runner.Interpreter) bool,
-) error {
-	for _, step := range payload.Release.Steps {
-		if !supports(step.Interpreter) {
-			return fmt.Errorf(
-				"step %q requires unavailable interpreter %q",
-				step.Name,
-				step.Interpreter,
-			)
-		}
-	}
-	return nil
-}
-
 func (payload deploymentPayload) environment() (map[string]string, []string, error) {
 	environment := make(map[string]string, len(payload.Variables))
 	secrets := make([]string, 0, len(payload.Variables))

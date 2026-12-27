@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 func TestClaimStagingPublishesBeforeResultAndPurges(t *testing.T) {
 	for _, scenario := range []string{"success", "pre-start-marker", "upload-conflict", "invalid-output", "renamed-directory", "escaped-directory", "renamed-root", "escaped-root-workspace", "locked-root"} {
 		t.Run(scenario, func(t *testing.T) {
-			script := `test "$(cat "$DURPDEPLOY_STAGE_DIR/input")" = shared; rm "$DURPDEPLOY_STAGE_DIR/input"; printf result > "$DURPDEPLOY_STAGE_DIR/output"`
+			script := `set -e; test "$(cat "$DURPDEPLOY_STAGE_DIR/input")" = shared; rm "$DURPDEPLOY_STAGE_DIR/input"; printf result > "$DURPDEPLOY_STAGE_DIR/output"`
 			if scenario == "pre-start-marker" {
 				script = fmt.Sprintf(
 					`root=$(dirname "$(dirname "$(dirname "$DURPDEPLOY_STAGE_DIR")")"); test "$(grep -o '"inode":' "$root/%s" | wc -l)" = 2 || exit 19; `,
@@ -41,7 +42,11 @@ func TestClaimStagingPublishesBeforeResultAndPurges(t *testing.T) {
 				script += `; root=$(dirname "$(dirname "$DURPDEPLOY_STAGE_DIR")"); mv "$DURPDEPLOY_STAGE_DIR" "$(dirname "$root")/retained"`
 			}
 			if scenario == "locked-root" {
-				script += `; chmod 000 "$(dirname "$(dirname "$DURPDEPLOY_STAGE_DIR")")"; exit 7`
+				script += `; chmod 000 "$(dirname "$(dirname "$DURPDEPLOY_STAGE_DIR")")"`
+			}
+			script += `; echo staging-script-ran`
+			if scenario == "locked-root" {
+				script += `; exit 7`
 			}
 			fixture := newAgentSubprocessFixture(t, script)
 			client, _ := claimLifecycleClient(t, fixture)
@@ -135,6 +140,9 @@ func TestClaimStagingPublishesBeforeResultAndPurges(t *testing.T) {
 			if result.State != want {
 				t.Fatalf("result=%s want=%s", result.State, want)
 			}
+			if !slices.Contains(fixture.logs(), "staging-script-ran") {
+				t.Fatal("script did not finish preparing staging output")
+			}
 			mu.Lock()
 			body := append([]byte(nil), uploaded...)
 			mu.Unlock()
@@ -146,18 +154,7 @@ func TestClaimStagingPublishesBeforeResultAndPurges(t *testing.T) {
 				}
 				return
 			}
-			output := t.TempDir()
-			if err := staging.Unpack(
-				t.Context(),
-				bytes.NewReader(body),
-				output,
-			); err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(filepath.Join(output, "output"))
-			if err != nil || string(data) != "result" {
-				t.Fatalf("published result=%q err=%v", data, err)
-			}
+			assertClaimPolicyOutput(t, body)
 		})
 	}
 }

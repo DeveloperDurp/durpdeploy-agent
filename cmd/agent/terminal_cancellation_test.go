@@ -78,14 +78,7 @@ func TestTerminalDelivery_replays_cancellation_after_rejected_upload(
 	default:
 		t.Fatal("cancellation not replayed to its original endpoint")
 	}
-	if _, err := os.Stat(
-		filepath.Join(fixture.stateDir, claimFileName),
-	); !errors.Is(
-		err,
-		os.ErrNotExist,
-	) {
-		t.Fatalf("acknowledged cancellation remains: %v", err)
-	}
+	fixture.assertClaimRemoved(t)
 	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
 	if fixture.cancelledRequests != 2 || fixture.resultRequests != 0 {

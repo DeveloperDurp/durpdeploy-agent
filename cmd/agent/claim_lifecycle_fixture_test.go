@@ -10,8 +10,6 @@ import (
 	"github.com/DeveloperDurp/durpdeploy-agent/executor"
 	"github.com/DeveloperDurp/durpdeploy-agent/internal/agentclient"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
-	agentstate "github.com/DeveloperDurp/durpdeploy-agent/state"
-	agenttls "github.com/DeveloperDurp/durpdeploy-agent/transport"
 )
 
 func claimLifecycleClient(
@@ -19,14 +17,7 @@ func claimLifecycleClient(
 	fixture *agentSubprocessFixture,
 ) (*agentclient.Client, string) {
 	t.Helper()
-	state, err := agentstate.New(fixture.server.URL,
-		[]agenttls.Fingerprint{fixture.serverID.Fingerprint}, "agent-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := agentstate.NewStore(fixture.stateDir).Save(state); err != nil {
-		t.Fatal(err)
-	}
+	fixture.savePairedState(t)
 	directory := t.TempDir()
 	socket := filepath.Join(directory, "runtime.sock")
 	listener, err := net.Listen("unix", socket)

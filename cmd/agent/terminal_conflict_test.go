@@ -127,14 +127,7 @@ func testConfirmedTerminalCancellation(
 		ack.ClaimToken != claim.ClaimToken {
 		t.Fatal("replayed cancellation changed protocol or authentication")
 	}
-	if _, err := os.Stat(
-		filepath.Join(fixture.stateDir, claimFileName),
-	); !errors.Is(
-		err,
-		os.ErrNotExist,
-	) {
-		t.Fatalf("acknowledged claim was retained: %v", err)
-	}
+	fixture.assertClaimRemoved(t)
 }
 
 func TestTerminalConflict_retains_result_without_confirmed_cancellation(

@@ -56,11 +56,12 @@ func TestDecodePayload_rejects_unknown_interpreter(t *testing.T) {
 
 func TestDeploymentPayload_rejects_unavailable_interpreter(t *testing.T) {
 	payload := deploymentPayload{Release: releasePayload{Steps: []runner.Step{
+		{Name: "prepare", Interpreter: runner.InterpreterBash},
 		{Name: "deploy", Interpreter: runner.InterpreterPwsh},
 	}}}
 
-	err := payload.validateInterpreters(func(runner.Interpreter) bool {
-		return false
+	err := payload.validateExecution(func(step runner.Step) bool {
+		return step.Interpreter != runner.InterpreterPwsh
 	})
 
 	if err == nil {

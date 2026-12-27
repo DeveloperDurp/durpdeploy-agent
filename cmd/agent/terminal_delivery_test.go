@@ -110,14 +110,7 @@ func TestTerminalDelivery_replays_actual_result_after_outage_without_execution(
 				if err := <-done; !errors.Is(err, context.Canceled) {
 					t.Fatal(err)
 				}
-				if _, err := os.Stat(
-					filepath.Join(fixture.stateDir, claimFileName),
-				); !errors.Is(
-					err,
-					os.ErrNotExist,
-				) {
-					t.Fatalf("acknowledged result retained: %v", err)
-				}
+				fixture.assertClaimRemoved(t)
 				runs, err := os.ReadFile(filepath.Join(directory, "ran"))
 				if err != nil || string(runs) != "run\n" {
 					t.Fatalf("recovery repeated execution: %q, %v", runs, err)

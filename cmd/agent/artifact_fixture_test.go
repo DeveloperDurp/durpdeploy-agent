@@ -36,7 +36,11 @@ type claimPackageFixture struct {
 func newClaimPackageFixture(t *testing.T, scenario string) *claimPackageFixture {
 	t.Helper()
 	process := newAgentSubprocessFixture(t,
-		`test "$(cat "$ARTIFACT_PATH/input")" = release; test "$(stat -c %a "$ARTIFACT_PATH/input")" = 400; test "$(stat -c %a "$ARTIFACT_PATH")" = 500; cp "$ARTIFACT_PATH/input" "$DURPDEPLOY_STAGE_DIR/output"`)
+		`set -e
+test "$(cat "$ARTIFACT_PATH/input")" = release
+test "$(stat -c %a "$ARTIFACT_PATH/input")" = 400
+test "$(stat -c %a "$ARTIFACT_PATH")" = 500
+cp "$ARTIFACT_PATH/input" "$DURPDEPLOY_STAGE_DIR/output"`)
 	client, _ := claimLifecycleClient(t, process)
 	result := &claimPackageFixture{process: process, client: client, scenario: scenario,
 		moved: filepath.Join(t.TempDir(), "moved-package")}

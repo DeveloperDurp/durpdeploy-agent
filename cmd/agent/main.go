@@ -103,7 +103,7 @@ func writeAgentDiagnostic(arguments []string, output io.Writer) bool {
 	var err error
 	switch arguments[0] {
 	case "help", "--help", "-h":
-		_, err = fmt.Fprint(output, agentHelp())
+		_, err = fmt.Fprint(output, agentHelpText)
 	case "version", "--version", "-v":
 		_, err = fmt.Fprintln(output, "durpdeploy-agent "+buildinfo.Current().String())
 		if override := os.Getenv("DURPDEPLOY_AGENT_VERSION"); override != "" && err == nil {
@@ -116,10 +116,6 @@ func writeAgentDiagnostic(arguments []string, output io.Writer) bool {
 		slog.Error("write agent diagnostic", "err", err)
 	}
 	return true
-}
-
-func agentHelp() string {
-	return agentHelpText
 }
 
 func run(ctx context.Context, configuration config) error {
@@ -159,7 +155,6 @@ func run(ctx context.Context, configuration config) error {
 			if !waitForRetry(ctx) {
 				break
 			}
-			continue
 		}
 	}
 	return ctx.Err()
@@ -196,14 +191,15 @@ func runPaired(ctx context.Context, client *agentclient.Client) error {
 		if claim == nil {
 			continue
 		}
-		if err := executeClaim(ctx, client, *claim); err != nil {
-			if errors.Is(err, runner.ErrContainerCleanup) {
-				return err
-			}
-			var statusErr *agentclient.StatusError
-			if errors.As(err, &statusErr) && statusErr.Status == 409 {
-				continue
-			}
+		err = executeClaim(ctx, client, *claim)
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, runner.ErrContainerCleanup) {
+			return err
+		}
+		var statusErr *agentclient.StatusError
+		if !errors.As(err, &statusErr) || statusErr.Status != 409 {
 			return err
 		}
 	}

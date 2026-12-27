@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,13 @@ import (
 	"testing"
 	"time"
 )
+
+func (fixture *agentSubprocessFixture) assertClaimRemoved(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(fixture.stateDir, claimFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected claim marker to be absent: %v", err)
+	}
+}
 
 func (fixture *agentSubprocessFixture) assertNoSecretFiles(t *testing.T) {
 	t.Helper()

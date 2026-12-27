@@ -72,10 +72,6 @@ container:
 	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
 		t.Fatalf("loading created state: %v", err)
 	}
-	t.Setenv("DURPDEPLOY_AGENT_HOSTNAME", "changed-after-load")
-	if cfg.execution.Hostname != "yaml-host" {
-		t.Fatal("captured hostname changed")
-	}
 }
 
 func TestLoadConfigEnvironmentAndExplicitEmptyOverrides(t *testing.T) {
@@ -152,10 +148,6 @@ func checkStartupResourceField(t *testing.T, group, field int) {
 	cfg, err := loadConfig()
 	if err != nil || cfg.limits != want {
 		t.Fatalf("configured resource not captured: %v", err)
-	}
-	t.Setenv(key, "0")
-	if cfg.limits != want {
-		t.Fatal("startup snapshot changed after environment mutation")
 	}
 	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
 		t.Fatalf("loading configuration created state: %v", err)

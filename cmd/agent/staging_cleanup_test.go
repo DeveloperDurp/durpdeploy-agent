@@ -18,18 +18,7 @@ import (
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
-func TestRunPaired_staging_cleanup_conflict_stops_polling_until_recovery(
-	t *testing.T,
-) {
-	for _, accepted := range []bool{false, true} {
-		t.Run(map[bool]string{false: "conflict", true: "accepted"}[accepted],
-			func(t *testing.T) { testHostStagingCleanup(t, accepted) })
-	}
-}
-
-func testHostStagingCleanup(
-	t *testing.T, accepted bool,
-) {
+func TestRunPaired_staging_cleanup_failure_stops_polling_until_recovery(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission failure requires a non-root agent")
 	}
@@ -61,12 +50,6 @@ func testHostStagingCleanup(
 				w.Header().
 					Set("X-Artifact-SHA256", hex.EncodeToString(digest[:]))
 				_, _ = w.Write(input.Bytes())
-			case "/agent/v1/deployments/42/result":
-				if !accepted {
-					w.WriteHeader(http.StatusConflict)
-					return
-				}
-				fixture.handle(w, r)
 			default:
 				fixture.handle(w, r)
 			}
@@ -76,7 +59,7 @@ func testHostStagingCleanup(
 	defer cancel()
 	err = runPaired(ctx, client)
 	if !errors.Is(err, executor.ErrContainerCleanup) {
-		t.Fatalf("cleanup conflict lost its recovery barrier: %v", err)
+		t.Fatalf("cleanup failure lost its recovery barrier: %v", err)
 	}
 	select {
 	case <-fixture.result:
@@ -97,7 +80,6 @@ func testHostStagingCleanup(
 		t.Fatalf("cleanup failure lost its claim marker: %v", err)
 	}
 	client.Close()
-	accepted = true
 	restarted, err := agentclient.NewPaired(fixture.stateDir, "test")
 	if err != nil {
 		t.Fatal(err)

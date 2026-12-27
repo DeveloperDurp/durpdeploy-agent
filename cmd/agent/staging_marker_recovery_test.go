@@ -33,24 +33,8 @@ func TestHostRecoveryPersistsProgressBeforeParentPurge(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.Open(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := root.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			t.Error(err)
-		}
-	})
-	child, err := os.Open(workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := child.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			t.Error(err)
-		}
-	})
+	root := openTestStagingRoot(t, directory)
+	child := openTestStagingRoot(t, workspace)
 	stage := &jobStaging{root: root, workspace: child}
 	if err := stage.recordRoots(true); err != nil {
 		t.Fatal(err)

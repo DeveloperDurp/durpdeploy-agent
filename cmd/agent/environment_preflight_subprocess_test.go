@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,15 +23,7 @@ func TestAgentSubprocess_rejectsInvalidEnvironmentBeforeScript(t *testing.T) {
 			fixture := newAgentSubprocessFixture(t, `touch "$MARKER"`)
 			fixture.addVariable(variablePayload{Name: "MARKER", Value: marker})
 			fixture.addVariable(variablePayload{Name: scenario.name, Value: scenario.value, Secret: true})
-			process := fixture.start(t)
-			t.Cleanup(func() {
-				if err := process.Process.Signal(syscall.SIGTERM); err != nil {
-					t.Error(err)
-				}
-				if err := process.Wait(); err != nil {
-					t.Error(err)
-				}
-			})
+			fixture.startWithCleanup(t)
 			select {
 			case result := <-fixture.result:
 				if result.State != agentproto.ResultFailed {

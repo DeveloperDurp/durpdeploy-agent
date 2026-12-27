@@ -12,8 +12,6 @@ import (
 	"github.com/DeveloperDurp/durpdeploy-agent/executor"
 	"github.com/DeveloperDurp/durpdeploy-agent/internal/agentclient"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
-	agentstate "github.com/DeveloperDurp/durpdeploy-agent/state"
-	agenttls "github.com/DeveloperDurp/durpdeploy-agent/transport"
 )
 
 func TestRunPaired_replays_encrypted_cleanup_before_polling_after_restart(
@@ -41,17 +39,7 @@ func testCleanupReplay(t *testing.T, change string, phase claimPhase) {
 	fixture := newAgentSubprocessFixture(t, "exit 0")
 	fixture.pollServed = true
 	fixture.resultFailures = 1
-	state, err := agentstate.New(
-		fixture.server.URL,
-		[]agenttls.Fingerprint{fixture.serverID.Fingerprint},
-		"agent-test",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := agentstate.NewStore(fixture.stateDir).Save(state); err != nil {
-		t.Fatal(err)
-	}
+	fixture.savePairedState(t)
 	directory := t.TempDir()
 	socket := filepath.Join(directory, "runtime.sock")
 	listener, err := net.Listen("unix", socket)
@@ -171,14 +159,7 @@ esac
 		t.Fatal(err)
 	}
 	// Then
-	if _, err := os.Stat(
-		filepath.Join(fixture.stateDir, claimFileName),
-	); !errors.Is(
-		err,
-		os.ErrNotExist,
-	) {
-		t.Fatalf("delivered marker remains: %v", err)
-	}
+	fixture.assertClaimRemoved(t)
 	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
 	if fixture.resultRequests != 2 {

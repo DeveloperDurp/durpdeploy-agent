@@ -8,25 +8,13 @@ import (
 
 	"github.com/DeveloperDurp/durpdeploy-agent/protocol"
 	"github.com/DeveloperDurp/durpdeploy-agent/resourcepolicy"
-	"github.com/DeveloperDurp/durpdeploy-agent/state"
-	"github.com/DeveloperDurp/durpdeploy-agent/transport"
 )
 
 func TestRun_reconnectsAfterRejectedPoll(t *testing.T) {
 	fixture := newAgentSubprocessFixture(t, "")
 	fixture.payload.Release.Steps = nil
 	fixture.pollBadRequestOnce = true
-	paired, err := agentstate.New(
-		fixture.server.URL,
-		[]agenttls.Fingerprint{fixture.serverID.Fingerprint},
-		"agent-test",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := agentstate.NewStore(fixture.stateDir).Save(paired); err != nil {
-		t.Fatal(err)
-	}
+	fixture.savePairedState(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

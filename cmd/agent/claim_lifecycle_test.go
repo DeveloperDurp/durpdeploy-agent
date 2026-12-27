@@ -17,9 +17,16 @@ import (
 func TestClaimLifecycle_marker_write_failure_reports_without_execution(
 	t *testing.T,
 ) {
-	for _, blocked := range []bool{false, true} {
+	for _, test := range []struct {
+		name    string
+		blocked bool
+		want    agentproto.ResultState
+	}{
+		{"retired", false, agentproto.ResultFailed},
+		{"retirement-blocked", true, agentproto.ResultCleanupUnconfirmed},
+	} {
 		t.Run(
-			map[bool]string{false: "retired", true: "retirement-blocked"}[blocked],
+			test.name,
 			func(t *testing.T) {
 				// Given: the marker cannot be replaced after start is acknowledged.
 				fixture := newAgentSubprocessFixture(t, "exit 0")
@@ -34,7 +41,7 @@ func TestClaimLifecycle_marker_write_failure_reports_without_execution(
 						t.Error(err)
 						return
 					}
-					if blocked {
+					if test.blocked {
 						if err := os.WriteFile(
 							filepath.Join(marker, "block"),
 							nil,
@@ -57,12 +64,8 @@ func TestClaimLifecycle_marker_write_failure_reports_without_execution(
 				// Then
 				select {
 				case result := <-fixture.result:
-					want := agentproto.ResultFailed
-					if blocked {
-						want = agentproto.ResultCleanupUnconfirmed
-					}
-					if result.State != want {
-						t.Fatalf("result: %+v, want %s", result, want)
+					if result.State != test.want {
+						t.Fatalf("result: %+v, want %s", result, test.want)
 					}
 				default:
 					t.Fatal("started deployment has no terminal report")
@@ -163,14 +166,7 @@ func TestClaimLifecycle_cleanup_ack_retains_original_runtime_until_reconciled(
 	) {
 		t.Fatalf("owned container remains: %v", err)
 	}
-	if _, err := os.Stat(
-		filepath.Join(fixture.stateDir, claimFileName),
-	); !errors.Is(
-		err,
-		os.ErrNotExist,
-	) {
-		t.Fatalf("reconciled marker remains: %v", err)
-	}
+	fixture.assertClaimRemoved(t)
 	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
 	if fixture.resultRequests != 1 {

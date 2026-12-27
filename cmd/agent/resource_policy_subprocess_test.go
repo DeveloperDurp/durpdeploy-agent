@@ -5,9 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -51,16 +49,7 @@ func checkSubprocessResourcePolicy(t *testing.T, scenario string) {
 		t.Fatal(err)
 	}
 	file := startupConfigFile(t, string(raw))
-	process := fixture.start(t, "DURPDEPLOY_AGENT_CONFIG_FILE="+file)
-	stop := sync.OnceFunc(func() {
-		if err := process.Process.Signal(syscall.SIGTERM); err != nil {
-			t.Error(err)
-		}
-		if err := process.Wait(); err != nil {
-			t.Error(err)
-		}
-	})
-	t.Cleanup(stop)
+	stop := fixture.startWithCleanup(t, "DURPDEPLOY_AGENT_CONFIG_FILE="+file)
 	if scenario == "lowered-invalid" || scenario == "missing-ack" {
 		checkRejectedSubprocessPolicy(t, fixture, &starts, marker, scenario, stop)
 		return

@@ -2,7 +2,6 @@ package main
 
 import (
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -12,15 +11,7 @@ import (
 func TestAgentSubprocess_usesCapturedYAMLExecutionSettings(t *testing.T) {
 	fixture := newAgentSubprocessFixture(t, "echo CUSTOM_123")
 	file := startupConfigFile(t, "hostname: yaml-physical-host\nextra_scrub_patterns: CUSTOM_[0-9]+\n")
-	process := fixture.start(t, "DURPDEPLOY_AGENT_CONFIG_FILE="+file)
-	t.Cleanup(func() {
-		if err := process.Process.Signal(syscall.SIGTERM); err != nil {
-			t.Error(err)
-		}
-		if err := process.Wait(); err != nil {
-			t.Error(err)
-		}
-	})
+	fixture.startWithCleanup(t, "DURPDEPLOY_AGENT_CONFIG_FILE="+file)
 	select {
 	case result := <-fixture.result:
 		if result.State != agentproto.ResultSucceeded {

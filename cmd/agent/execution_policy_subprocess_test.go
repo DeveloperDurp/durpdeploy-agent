@@ -4,9 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -31,16 +29,7 @@ func testSubprocessExecutionLimit(t *testing.T, invalid runner.Step) {
 	fixture.payload.Release.Steps = append(fixture.payload.Release.Steps, invalid)
 	var starts atomic.Int32
 	fixture.startAcknowledged = func() { starts.Add(1) }
-	process := fixture.start(t)
-	stop := sync.OnceFunc(func() {
-		if err := process.Process.Signal(syscall.SIGTERM); err != nil {
-			t.Error(err)
-		}
-		if err := process.Wait(); err != nil {
-			t.Error(err)
-		}
-	})
-	t.Cleanup(stop)
+	stop := fixture.startWithCleanup(t)
 	select {
 	case <-fixture.pollAgain:
 	case <-time.After(5 * time.Second):

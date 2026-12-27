@@ -19,7 +19,6 @@ type jobStaging struct {
 	artifactWorkspace *os.File
 	artifactContainer *runner.ContainerStage
 	directory         string
-	parent            string
 	original          os.FileInfo
 	root              *os.File
 	workspace         *os.File
@@ -47,8 +46,8 @@ func newJobStaging(
 	}
 	stage := &jobStaging{
 		directory: filepath.Join(parent, "workspace"),
-		parent:    parent, input: input,
-		policy: client.ResourcePolicy().Staging,
+		input:     input,
+		policy:    client.ResourcePolicy().Staging,
 	}
 	stage.root, err = os.Open(filepath.Join(client.StateDir(), "staging"))
 	if err != nil {

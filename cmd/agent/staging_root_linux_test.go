@@ -11,6 +11,20 @@ import (
 	"github.com/DeveloperDurp/durpdeploy-agent/internal/staging"
 )
 
+func openTestStagingRoot(t *testing.T, path string) *os.File {
+	t.Helper()
+	root, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
 func TestRecoveredStagingRootOwnership(t *testing.T) {
 	for _, scenario := range []string{"purge", "replacement", "symlink", "missing", "invalid"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -20,15 +34,7 @@ func TestRecoveredStagingRootOwnership(t *testing.T) {
 			if err := os.Mkdir(original, 0700); err != nil {
 				t.Fatal(err)
 			}
-			root, err := os.Open(original)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := root.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-					t.Error(err)
-				}
-			})
+			root := openTestStagingRoot(t, original)
 			if err := os.WriteFile(
 				filepath.Join(original, "data"),
 				[]byte("owned"),
@@ -130,15 +136,7 @@ func TestPreRecordedStagingMoveBlocksRecoveryUntilRestored(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.Open(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := root.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			t.Error(err)
-		}
-	})
+	root := openTestStagingRoot(t, original)
 	record, err := captureStagingRoot(root)
 	if err != nil || record == nil {
 		t.Fatalf("missing pre-launch identity: %v %v", record, err)

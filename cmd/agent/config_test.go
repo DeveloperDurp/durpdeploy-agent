@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestAgentHelp_listsOnlyLocalBootstrapInputs(t *testing.T) {
 	const forbidden = "DURPDEPLOY_AGENT_SERVER_URL"
 
 	// When
-	help := agentHelp()
+	help := agentHelpText
 
 	// Then
 	for _, required := range []string{
@@ -66,6 +67,11 @@ func TestLoadConfig_usesDefaultStateDirectory(t *testing.T) {
 
 func TestLoadConfig_ignoresManualServerConfiguration(t *testing.T) {
 	// Given
+	isolateStartupEnvironment(t)
+	want, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("DURPDEPLOY_AGENT_SERVER_URL", "https://server.example.test")
 	t.Setenv("DURPDEPLOY_AGENT_SERVER_FINGERPRINT", strings.Repeat("a", 64))
 	t.Setenv("DURPDEPLOY_AGENT_ID", "manual-agent")
@@ -75,12 +81,11 @@ func TestLoadConfig_ignoresManualServerConfiguration(t *testing.T) {
 	configuration, err := loadConfig()
 
 	// Then
-	if err != nil || configuration.stateDir == "" {
-		t.Fatalf(
-			"manual server configuration was retained: %#v, %v",
-			configuration,
-			err,
-		)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(configuration, want) {
+		t.Fatal("manual server configuration changed startup settings")
 	}
 }
 

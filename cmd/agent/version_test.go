@@ -21,7 +21,7 @@ func TestAgentDiagnostic(t *testing.T) {
 				if !writeAgentDiagnostic([]string{argument}, &output) {
 					t.Fatal("diagnostic command was not handled")
 				}
-				want := agentHelp()
+				want := agentHelpText
 				if argument == "version" || argument == "--version" || argument == "-v" {
 					want = "durpdeploy-agent " + buildinfo.Current().String() + "\n"
 					if override != "" {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,7 +28,7 @@ func TestClaimStagingCapturedBudgetsAndCleanup(t *testing.T) {
 
 func checkClaimStagingPolicy(t *testing.T, scenario string) {
 	t.Helper()
-	script := `test "$(cat "$DURPDEPLOY_STAGE_DIR/nested/input")" = shared; rm -rf "$DURPDEPLOY_STAGE_DIR/nested"; printf result > "$DURPDEPLOY_STAGE_DIR/output"; echo policy-script-ran`
+	script := `set -e; test "$(cat "$DURPDEPLOY_STAGE_DIR/nested/input")" = shared; rm -rf "$DURPDEPLOY_STAGE_DIR/nested"; printf result > "$DURPDEPLOY_STAGE_DIR/output"`
 	switch scenario {
 	case "output-payload":
 		script += `; printf excessive > "$DURPDEPLOY_STAGE_DIR/output"`
@@ -36,7 +37,7 @@ func checkClaimStagingPolicy(t *testing.T, scenario string) {
 	case "output-archive":
 		script += `; rm "$DURPDEPLOY_STAGE_DIR/output"; touch "$DURPDEPLOY_STAGE_DIR/a" "$DURPDEPLOY_STAGE_DIR/b" "$DURPDEPLOY_STAGE_DIR/c" "$DURPDEPLOY_STAGE_DIR/d"`
 	}
-	fixture := newAgentSubprocessFixture(t, script)
+	fixture := newAgentSubprocessFixture(t, script+`; echo policy-script-ran`)
 	legacy, runtimeDirectory := claimLifecycleClient(t, fixture)
 	legacy.Close()
 	fixture.payload.Release.Staging = true
@@ -77,9 +78,6 @@ func checkClaimStagingPolicy(t *testing.T, scenario string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	policy.Staging.PayloadBytes = 1
-	policyCopy := client.ResourcePolicy()
-	policyCopy.Staging.Entries = 1
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_STAGING_PAYLOAD_BYTES", "1")
 	var uploads atomic.Int32
 	fixture.server.Config.Handler = withClaimPolicy(t, client.ResourcePolicy(), claimStagingPolicyHandler(t, fixture, &archive, &uploads))
@@ -103,8 +101,8 @@ func checkClaimStagingPolicy(t *testing.T, scenario string) {
 	if strings.HasPrefix(scenario, "input-") && len(fixture.logs()) != 0 {
 		t.Fatal("rejected input reached script execution")
 	}
-	if strings.HasPrefix(scenario, "output-") && len(fixture.logs()) == 0 {
-		t.Fatal("output rejection did not exercise script execution")
+	if strings.HasPrefix(scenario, "output-") && !slices.Contains(fixture.logs(), "policy-script-ran") {
+		t.Fatal("script did not finish preparing over-budget output")
 	}
 	assertPackageDirectoryEmpty(t, filepath.Join(fixture.stateDir, "staging"))
 }

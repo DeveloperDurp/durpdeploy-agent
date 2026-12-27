@@ -378,7 +378,7 @@ func (fixture *agentSubprocessFixture) addVariable(variable variablePayload) {
 	fixture.payload.Variables = append(fixture.payload.Variables, variable)
 }
 
-func (fixture *agentSubprocessFixture) start(t *testing.T, extraEnvironment ...string) *exec.Cmd {
+func (fixture *agentSubprocessFixture) savePairedState(t *testing.T) {
 	t.Helper()
 	state, err := agentstate.New(
 		fixture.server.URL,
@@ -391,6 +391,11 @@ func (fixture *agentSubprocessFixture) start(t *testing.T, extraEnvironment ...s
 	if err := agentstate.NewStore(fixture.stateDir).Save(state); err != nil {
 		t.Fatalf("save paired state: %v", err)
 	}
+}
+
+func (fixture *agentSubprocessFixture) start(t *testing.T, extraEnvironment ...string) *exec.Cmd {
+	t.Helper()
+	fixture.savePairedState(t)
 	binary := filepath.Join(t.TempDir(), "durpdeploy-agent")
 	build := exec.Command(
 		"go",
@@ -421,6 +426,21 @@ func (fixture *agentSubprocessFixture) start(t *testing.T, extraEnvironment ...s
 		t.Fatalf("start agent: %v", err)
 	}
 	return command
+}
+
+func (fixture *agentSubprocessFixture) startWithCleanup(t *testing.T, extraEnvironment ...string) func() {
+	t.Helper()
+	process := fixture.start(t, extraEnvironment...)
+	stop := sync.OnceFunc(func() {
+		if err := process.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Error(err)
+		}
+		if err := process.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stop)
+	return stop
 }
 
 func (fixture *agentSubprocessFixture) logs() []string {
