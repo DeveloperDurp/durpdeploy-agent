@@ -63,14 +63,10 @@ func TestContainerCapturedStageCapacities(t *testing.T) {
 func checkCapturedStageCapacities(t *testing.T, runtime agentproto.ContainerRuntime, policy resourcepolicy.Limits) {
 	t.Helper()
 	runner, directory := capacityContainerFixture(t, runtime, policy)
-	want := policy
-	policy.Staging.PayloadBytes, policy.Staging.Entries = 1, 1
-	policy.Artifact.ExtractedBytes, policy.Artifact.StagingNodes = 1, 1
-	policy.Container.HelperMemoryOverheadBytes = 1
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_STAGING_PAYLOAD_BYTES", "1")
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_ARTIFACT_EXTRACTED_BYTES", "1")
 	for _, readOnly := range []bool{false, true} {
-		checkCapacityStage(t, runner, directory, want, readOnly)
+		checkCapacityStage(t, runner, directory, policy, readOnly)
 	}
 	if err := runner.Ready(t.Context()); err != nil {
 		t.Fatal(err)
@@ -80,9 +76,7 @@ func checkCapturedStageCapacities(t *testing.T, runtime agentproto.ContainerRunt
 func checkCapacityStage(t *testing.T, runner *ContainerExecutor, directory string, policy resourcepolicy.Limits, readOnly bool) {
 	t.Helper()
 	for _, name := range []string{"actions", "argv-history"} {
-		if err := os.WriteFile(filepath.Join(directory, name), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeFixtureMarker(t, directory, name)
 	}
 	create := runner.NewStage
 	if readOnly {
@@ -115,11 +109,8 @@ func assertCapacityArguments(t *testing.T, directory string, policy resourcepoli
 	if err != nil || !strings.Contains(string(actions), fmt.Sprintf("size=%d,nr_inodes=%d,", capacity, 2*(nodes+1))) {
 		t.Fatalf("wrong volume capacity: %s %v", actions, err)
 	}
-	raw, err := os.ReadFile(filepath.Join(directory, "argv-history"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	runs := strings.Split(strings.TrimSuffix(string(raw), "\x00\x00"), "\x00\x00")
+	raw := readFixtureFile(t, directory, "argv-history")
+	runs := strings.Split(strings.TrimSuffix(raw, "\x00\x00"), "\x00\x00")
 	if len(runs) != helpers {
 		t.Fatalf("helper count=%d want=%d", len(runs), helpers)
 	}

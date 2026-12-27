@@ -104,12 +104,7 @@ func NewContainerExecutorWithResourcePolicy(
 			ErrContainerUnavailable,
 		)
 	}
-	identity, err := json.Marshal(
-		[]string{string(config.AgentID), config.PairingIdentity},
-	)
-	if err != nil {
-		return nil, err
-	}
+	identity, _ := json.Marshal([]string{string(config.AgentID), config.PairingIdentity})
 	digest := sha256.Sum256(identity)
 	runner := &ContainerExecutor{
 		runtime:    config.Runtime,
@@ -195,11 +190,10 @@ func (r *ContainerExecutor) Ready(ctx context.Context) error {
 	defer r.mu.Unlock()
 	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	r.reconcile = true
 	if err := r.checkRuntime(checkCtx); err != nil {
-		r.reconcile = true
 		return err
 	}
-	r.reconcile = true
 	ids, err := r.ownedContainers(checkCtx)
 	if err != nil {
 		return err
@@ -277,13 +271,8 @@ func (r *ContainerExecutor) remove(ctx context.Context, name string) error {
 	if removeErr == nil {
 		// Docker returns the name and Podman returns the container ID.
 		value := strings.TrimSpace(string(removed))
-		if value == name {
+		if value == name || (validPodmanID(value) && !validPodmanID(name)) {
 			return nil
-		}
-		if len(value) == 64 && !validPodmanID(name) {
-			if _, err := hex.DecodeString(value); err == nil {
-				return nil
-			}
 		}
 	}
 	// A missing container is accepted only after an independent list confirms it.

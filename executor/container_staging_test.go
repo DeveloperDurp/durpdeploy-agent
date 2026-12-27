@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,13 +23,10 @@ func stagingContainerFixture(
 	t.Helper()
 	runner, directory := containerFixture(t, runtime)
 	binary := filepath.Join(directory, string(runtime))
-	script, err := os.ReadFile(binary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	script := readFixtureFile(t, binary)
 	volume := `volume)
  printf 'volume %s\n' "$*" >> "$fixture/actions"
- if [[ -e "$fixture/volume-$1-fail" ]]; then exit 1; fi
+ if [[ -e "$fixture/volume-$1-fail" ]]; then exit 11; fi
  if [[ "$1" == rm && -e "$fixture/volume-rm-retain" ]]; then exit 0; fi
  case "$1" in
  create)
@@ -39,14 +37,14 @@ func stagingContainerFixture(
  esac ;;`
 	execute := `exec)
  printf 'import-export\n' >> "$fixture/actions"
- if [[ -e "$fixture/exec-fail" ]]; then exit 1; fi
+ if [[ -e "$fixture/exec-fail" ]]; then exit 12; fi
  while [[ "$1" != tar ]]; do shift; done
  shift
  if [[ "$1" == -xf ]]; then
   /bin/tar -xf - -C "$fixture/stage"
  else /bin/tar -cf - -C "$fixture/stage" .; fi ;;
 *) exit 2 ;;`
-	updated := strings.Replace(string(script), "volume) ;;", volume, 1)
+	updated := strings.Replace(script, "volume) ;;", volume, 1)
 	updated = strings.Replace(updated, "*) exit 2 ;;", execute, 1)
 	updated = strings.Replace(updated, `[[ ! -e "$fixture/owned" ]] || printf '%s\n' owned`, `
  for file in "$fixture"/containers/*; do
@@ -76,27 +74,15 @@ func TestContainerStageTransfersPrivateWorkspaceAndPurges(t *testing.T) {
 	for _, runtime := range []agentproto.ContainerRuntime{agentproto.RuntimeDocker, agentproto.RuntimePodman} {
 		t.Run(string(runtime), func(t *testing.T) {
 			runner, directory := stagingContainerFixture(t, runtime)
-			input := t.TempDir()
-			if err := os.WriteFile(
-				filepath.Join(input, "artifact"),
-				[]byte("input"),
-				0600,
-			); err != nil {
-				t.Fatal(err)
-			}
-			var archive bytes.Buffer
-			if err := staging.Pack(t.Context(), input, &archive); err != nil {
-				t.Fatal(err)
-			}
-			stage, err := runner.NewStage(t.Context(), &archive)
+			stage, err := runner.NewStage(t.Context(), stageTestArchive(t))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(
-				filepath.Join(directory, "stage", "artifact"),
-				[]byte("output"),
-				0600,
-			); err != nil {
+			input := filepath.Join(directory, "stage", "input")
+			if got := readFixtureFile(t, input); got != "pinned" {
+				t.Fatalf("imported input=%q", got)
+			}
+			if err := os.WriteFile(input, []byte("output"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			var output bytes.Buffer
@@ -111,30 +97,19 @@ func TestContainerStageTransfersPrivateWorkspaceAndPurges(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile(filepath.Join(restored, "artifact"))
-			if err != nil || string(data) != "output" {
-				t.Fatalf("exported artifact=%q err=%v", data, err)
+			if got := readFixtureFile(t, restored, "input"); got != "output" {
+				t.Fatalf("exported artifact=%q", got)
 			}
-			arguments, err := os.ReadFile(filepath.Join(directory, "argv"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			arguments := readFixtureFile(t, directory, "argv")
 			for _, expected := range []string{"--network=none", "--user=65534:65534", "--cap-drop=ALL", stage.Volume + ":/stage:rw,nocopy"} {
-				if !strings.Contains(string(arguments), expected) {
+				if !strings.Contains(arguments, expected) {
 					t.Errorf("missing staging isolation: %s", expected)
 				}
 			}
 			if err := stage.Close(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(
-				filepath.Join(directory, "volume"),
-			); !errors.Is(
-				err,
-				os.ErrNotExist,
-			) {
-				t.Fatal("retained staging volume", err)
-			}
+			assertFixtureAbsent(t, directory, "volume")
 		})
 	}
 }
@@ -207,33 +182,30 @@ func TestContainerStageCancellationDoesNotWaitForCallerInput(t *testing.T) {
 }
 
 func TestContainerStageImportFailureRemovesPartialResources(t *testing.T) {
-	for _, failure := range []string{"volume-create-fail", "run-fail", "exec-fail"} {
-		t.Run(failure, func(t *testing.T) {
+	// Distinct exit codes identify the injected command, even if another command fails.
+	for _, failure := range []struct {
+		marker   string
+		exitCode int
+	}{
+		{"volume-create-fail", 11},
+		{"run-fail", 7},
+		{"exec-fail", 12},
+	} {
+		t.Run(failure.marker, func(t *testing.T) {
 			runner, directory := stagingContainerFixture(
 				t,
 				agentproto.RuntimePodman,
 			)
-			if err := os.WriteFile(
-				filepath.Join(directory, failure),
-				nil,
-				0600,
-			); err != nil {
-				t.Fatal(err)
+			writeFixtureMarker(t, directory, failure.marker)
+			_, err := runner.NewStage(t.Context(), stageTestArchive(t))
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != failure.exitCode {
+				t.Fatalf("expected %s to exit %d, got %v", failure.marker, failure.exitCode, err)
 			}
-			if _, err := runner.NewStage(
-				t.Context(),
-				bytes.NewReader(nil),
-			); err == nil {
-				t.Fatal("accepted failed stage import")
+			if ids, err := runner.ownedContainers(t.Context()); err != nil || len(ids) != 0 {
+				t.Fatalf("partial stage retained helpers: %v, %v", ids, err)
 			}
-			if _, err := os.Stat(
-				filepath.Join(directory, "volume"),
-			); !errors.Is(
-				err,
-				os.ErrNotExist,
-			) {
-				t.Fatalf("partial stage retained volume: %v", err)
-			}
+			assertFixtureAbsent(t, directory, "volume")
 		})
 	}
 }
@@ -257,13 +229,7 @@ func TestContainerStageCleanupFailureRequiresReconciliation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(
-				filepath.Join(directory, failure),
-				nil,
-				0600,
-			); err != nil {
-				t.Fatal(err)
-			}
+			writeFixtureMarker(t, directory, failure)
 			if err := stage.Close(
 				t.Context(),
 			); !errors.Is(
@@ -286,14 +252,7 @@ func TestContainerStageCleanupFailureRequiresReconciliation(t *testing.T) {
 			if err := runner.Ready(t.Context()); err != nil {
 				t.Fatalf("runtime did not recover: %v", err)
 			}
-			if _, err := os.Stat(
-				filepath.Join(directory, "volume"),
-			); !errors.Is(
-				err,
-				os.ErrNotExist,
-			) {
-				t.Fatalf("reconciliation retained volume: %v", err)
-			}
+			assertFixtureAbsent(t, directory, "volume")
 		})
 	}
 }

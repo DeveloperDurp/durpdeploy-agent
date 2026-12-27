@@ -58,6 +58,14 @@ func liveContainerRunnerWithResourcePolicy(t *testing.T, policy resourcepolicy.L
 	return runner
 }
 
+func assertNoLiveContainers(t *testing.T, runner *ContainerExecutor) {
+	t.Helper()
+	ids, err := runner.ownedContainers(t.Context())
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("containers remain: %v, %v", ids, err)
+	}
+}
+
 func TestContainerLive_interpreters_receive_selected_variables(t *testing.T) {
 	// Given
 	runner := liveContainerRunner(t)
@@ -68,7 +76,15 @@ func TestContainerLive_interpreters_receive_selected_variables(t *testing.T) {
 		{
 			InterpreterBash,
 			"docker.io/library/bash:5.2",
-			`printf '%s\n' "$REGION" "$DEPLOY_SECRET" "${UNRELATED-unset}"; test "$(id -u)" = 65534; test ! -w /usr; test ! -e /var/run/docker.sock; test "$(cat /sys/fs/cgroup/pids.max)" = 128; grep -q '^CapEff:.*0000000000000000' /proc/self/status; grep -q '^NoNewPrivs:.*1' /proc/self/status; grep -q '^Seccomp:.*2' /proc/self/status`,
+			`set -eu
+printf '%s\n' "$REGION" "$DEPLOY_SECRET" "${UNRELATED-unset}"
+test "$(id -u)" = 65534
+test ! -w /usr
+test ! -e /var/run/docker.sock
+test "$(cat /sys/fs/cgroup/pids.max)" = 128
+grep -Eq '^CapEff:[[:space:]]+0000000000000000$' /proc/self/status
+grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+grep -Eq '^Seccomp:[[:space:]]+2$' /proc/self/status`,
 		},
 		{
 			InterpreterPython3,
@@ -117,10 +133,7 @@ func TestContainerLive_interpreters_receive_selected_variables(t *testing.T) {
 				strings.Contains(output, "must-not-pass") {
 				t.Fatalf("output: %s", output)
 			}
-			ids, err := runner.ownedContainers(t.Context())
-			if err != nil || len(ids) != 0 {
-				t.Fatalf("containers remain: %v, %v", ids, err)
-			}
+			assertNoLiveContainers(t, runner)
 		})
 	}
 }
@@ -151,10 +164,7 @@ func TestContainerLive_powershell_executes_complete_scripts(t *testing.T) {
 				script.exitCode,
 				err,
 			)
-			ids, err := runner.ownedContainers(t.Context())
-			if err != nil || len(ids) != 0 {
-				t.Fatalf("containers remain: %v, %v", ids, err)
-			}
+			assertNoLiveContainers(t, runner)
 		})
 	}
 }
@@ -162,10 +172,18 @@ func TestContainerLive_powershell_executes_complete_scripts(t *testing.T) {
 func TestContainerLive_timeout_and_cancellation_remove_attempts(t *testing.T) {
 	// Given
 	runner := liveContainerRunner(t)
+	const image = "docker.io/library/bash:5.2"
+	// Keep cold image pulls outside the short step deadline.
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer stop()
+	if _, err := runner.prepareImage(ctx, image); err != nil {
+		t.Fatal(err)
+	}
 	for _, scenario := range []string{"timeout", "cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			ready := false
 			timeout := 3 * time.Second
 			if scenario == "cancel" {
 				timeout = time.Minute
@@ -174,7 +192,7 @@ func TestContainerLive_timeout_and_cancellation_remove_attempts(t *testing.T) {
 				JobConfig{
 					ScriptBody:     "echo ready; sleep 30",
 					ExecutionMode:  agentproto.ExecutionContainer,
-					ContainerImage: "docker.io/library/bash:5.2",
+					ContainerImage: image,
 					Timeout:        timeout,
 				},
 			)
@@ -182,12 +200,18 @@ func TestContainerLive_timeout_and_cancellation_remove_attempts(t *testing.T) {
 			err := NewExecutorWithContainers(
 				runner,
 			).Execute(ctx, job, NewCallbacks(CallbacksConfig{WriteLog: func(line string) error {
-				if scenario == "cancel" && line == "ready" {
-					cancel()
+				if line == "ready" {
+					ready = true
+					if scenario == "cancel" {
+						cancel()
+					}
 				}
 				return nil
 			}}))
 			// Then
+			if !ready {
+				t.Fatalf("interrupted before workload signaled ready: %v", err)
+			}
 			want := context.DeadlineExceeded
 			if scenario == "cancel" {
 				want = context.Canceled
@@ -195,10 +219,7 @@ func TestContainerLive_timeout_and_cancellation_remove_attempts(t *testing.T) {
 			if !errors.Is(err, want) {
 				t.Fatalf("interruption: %v", err)
 			}
-			ids, err := runner.ownedContainers(t.Context())
-			if err != nil || len(ids) != 0 {
-				t.Fatalf("containers remain: %v, %v", ids, err)
-			}
+			assertNoLiveContainers(t, runner)
 		})
 	}
 }
@@ -221,10 +242,7 @@ func TestContainerLive_excess_output_removes_attempt(t *testing.T) {
 	if !errors.Is(err, ErrStepOutputLimit) {
 		t.Fatalf("output limit: %v", err)
 	}
-	ids, err := runner.ownedContainers(t.Context())
-	if err != nil || len(ids) != 0 {
-		t.Fatalf("containers remain: %v, %v", ids, err)
-	}
+	assertNoLiveContainers(t, runner)
 }
 
 func TestContainerLive_script_exit127_retries_and_missing_interpreter_reports_failure(
@@ -260,10 +278,7 @@ func TestContainerLive_script_exit127_retries_and_missing_interpreter_reports_fa
 				strings.Count(strings.Join(logs, "\n"), "script-started") != 3 {
 				t.Fatalf("script exit skipped retries: %v", logs)
 			}
-			ids, err := runner.ownedContainers(t.Context())
-			if err != nil || len(ids) != 0 {
-				t.Fatalf("containers remain: %v, %v", ids, err)
-			}
+			assertNoLiveContainers(t, runner)
 		})
 	}
 }

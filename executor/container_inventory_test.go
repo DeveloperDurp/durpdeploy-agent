@@ -151,18 +151,14 @@ func TestNativePodmanInventoryReconciles(t *testing.T) {
 				}
 			})
 			owned := filepath.Join(directory, "owned")
-			if err := os.WriteFile(owned, nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFixtureMarker(t, owned)
 			if err := runner.CheckIdle(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if !listedContainers.Load() || !listedVolumes.Load() {
 				t.Fatal("readiness skipped native inventory before reconciliation")
 			}
-			if _, err := os.Stat(owned); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("owned container remained after reconciliation: %v", err)
-			}
+			assertFixtureAbsent(t, owned)
 		})
 	}
 }

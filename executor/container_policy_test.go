@@ -52,12 +52,8 @@ func TestContainerPolicyCapturedAcrossAttempts(t *testing.T) {
 func testContainerPolicyAttempts(t *testing.T, runtime agentproto.ContainerRuntime, policy resourcepolicy.Container) {
 	t.Helper()
 	runner, directory := policyContainerFixture(t, runtime, policy)
-	want := policy
-	policy.PIDs = 1
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_CONTAINER_PIDS", "1")
-	if err := os.WriteFile(filepath.Join(directory, "run-fail"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeFixtureMarker(t, directory, "run-fail")
 	err := NewExecutorWithContainers(runner).Execute(t.Context(), NewJob(JobConfig{
 		ScriptBody: "exit 7", ExecutionMode: agentproto.ExecutionContainer,
 		ContainerImage: "test/image", MaxRetries: 2,
@@ -65,16 +61,13 @@ func testContainerPolicyAttempts(t *testing.T, runtime agentproto.ContainerRunti
 	if err == nil {
 		t.Fatal("accepted failing workload")
 	}
-	raw, err := os.ReadFile(filepath.Join(directory, "argv-history"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	runs := strings.Split(strings.TrimSuffix(string(raw), "\x00\x00"), "\x00\x00")
+	raw := readFixtureFile(t, directory, "argv-history")
+	runs := strings.Split(strings.TrimSuffix(raw, "\x00\x00"), "\x00\x00")
 	if len(runs) != 3 {
 		t.Fatalf("attempt count: %d", len(runs))
 	}
 	for _, run := range runs {
-		assertContainerPolicyAttempt(t, strings.Split(run, "\x00"), want)
+		assertContainerPolicyAttempt(t, strings.Split(run, "\x00"), policy)
 	}
 	actions, err := os.ReadFile(filepath.Join(directory, "actions"))
 	if err != nil || strings.Count(string(actions), "remove\n") != 3 {
@@ -118,11 +111,8 @@ func testContainerPolicyHelpers(t *testing.T, runtime agentproto.ContainerRuntim
 			t.Fatal(err)
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(directory, "argv-history"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	runs := strings.Split(strings.TrimSuffix(string(raw), "\x00\x00"), "\x00\x00")
+	raw := readFixtureFile(t, directory, "argv-history")
+	runs := strings.Split(strings.TrimSuffix(raw, "\x00\x00"), "\x00\x00")
 	if len(runs) != 3 {
 		t.Fatalf("helper count: %d", len(runs))
 	}
@@ -130,12 +120,7 @@ func testContainerPolicyHelpers(t *testing.T, runtime agentproto.ContainerRuntim
 	artifactCapacity := int64(512<<20) + 19999*int64(os.Getpagesize())
 	capacities := []int64{capacity, artifactCapacity, artifactCapacity}
 	for index, run := range runs {
-		args := strings.Split(run, "\x00")
-		for _, expected := range []string{fmt.Sprintf("--pids-limit=%d", policy.HelperPIDs), fmt.Sprintf("--cpus=%g", policy.HelperCPUs), fmt.Sprintf("--memory=%d", capacities[index]+policy.HelperMemoryOverheadBytes), "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534"} {
-			if !slices.Contains(args, expected) {
-				t.Errorf("missing %s in %v", expected, args)
-			}
-		}
+		assertCapacityHelper(t, strings.Split(run, "\x00"), policy, capacities[index])
 	}
 	if err := runner.Ready(t.Context()); err != nil {
 		t.Fatal(err)

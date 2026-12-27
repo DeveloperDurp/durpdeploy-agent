@@ -86,10 +86,7 @@ func TestContainerLive_attempts_preserve_isolation_without_resource_quotas(t *te
 			if inspected != attempts {
 				t.Fatalf("inspected %d attempts, want %d", inspected, attempts)
 			}
-			ids, err := runner.ownedContainers(t.Context())
-			if err != nil || len(ids) != 0 {
-				t.Fatalf("containers remain: %v, %v", ids, err)
-			}
+			assertNoLiveContainers(t, runner)
 		})
 	}
 }

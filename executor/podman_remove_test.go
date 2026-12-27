@@ -67,9 +67,7 @@ func TestRemovePodmanRequiresExactReceiptOrConfirmedAbsence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			runner, directory := containerFixture(t, agentproto.RuntimePodman)
 			for _, flag := range []string{"owned", "cleanup-fail"} {
-				if err := os.WriteFile(filepath.Join(directory, flag), nil, 0600); err != nil {
-					t.Fatal(err)
-				}
+				writeFixtureMarker(t, directory, flag)
 			}
 			serveNativePodman(t, runner, podmanRemovalResponse(t, id, tc.body))
 			file := filepath.Join(runner.clientHome, "attempt.cid")
@@ -80,9 +78,7 @@ func TestRemovePodmanRequiresExactReceiptOrConfirmedAbsence(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("remove attempt = %v, want %v", err, tc.wantErr)
 			}
-			if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("retained attempt ID file")
-			}
+			assertFixtureAbsent(t, file)
 		})
 	}
 }
@@ -101,6 +97,11 @@ func podmanRemovalResponse(t *testing.T, id, receipt string) http.HandlerFunc {
 
 func serveNativePodman(t *testing.T, runner *ContainerExecutor, handle http.HandlerFunc) {
 	t.Helper()
+	serveNativePodmanVersion(t, runner, "5.8.9", handle)
+}
+
+func serveNativePodmanVersion(t *testing.T, runner *ContainerExecutor, reported string, handle http.HandlerFunc) {
+	t.Helper()
 	socket := filepath.Join(t.TempDir(), "p")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -108,7 +109,7 @@ func serveNativePodman(t *testing.T, runner *ContainerExecutor, handle http.Hand
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead && r.URL.Path == "/_ping" {
-			w.Header().Set("Libpod-API-Version", "5.8.9")
+			w.Header().Set("Libpod-API-Version", reported)
 			return
 		}
 		handle(w, r)

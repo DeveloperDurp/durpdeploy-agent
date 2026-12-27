@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -9,6 +10,9 @@ import (
 
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
+
+// SHA-256 of ["fixture-agent","fixture-server/fixture-certificate"].
+const fixtureNamespace = "agent-6599b09217906292577cf1c3a5377f7e083443570222b87de3248292ef45366f"
 
 func containerFixture(
 	t *testing.T,
@@ -58,12 +62,24 @@ info)
  if [[ -e "$fixture/runtime-info" ]]; then cat "$fixture/runtime-info"; exit; fi
  printf '%%s' '{"Name":"physical-docker","OSType":"linux","MemoryLimit":true,"CpuCfsQuota":true,"PidsLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"],"version":{"APIVersion":"5.7.0"},"host":{"hostname":"physical-podman","os":"linux","cgroupControllers":["cpu","memory","pids"],"security":{"seccompEnabled":true,"seccompProfilePath":"/usr/share/containers/seccomp.json"}}}' ;;
 ps)
+ if [[ -e "$fixture/unrelated" ]]; then
+   case "$*" in
+     "--all --quiet --filter=label=io.durpdeploy.agent=%s") ;;
+     "--all --quiet") printf 'unrelated\n' ;;
+     *) exit 0 ;;
+   esac
+ fi
  [[ ! -e "$fixture/owned" ]] || printf '%%s\n' owned
  ;;
 volume) ;;
 rm)
  printf 'remove\n' >> "$fixture/actions"
  [[ ! -e "$fixture/cleanup-fail" ]] || exit 1
+ if [[ "${@: -1}" == unrelated ]]; then
+   /usr/bin/rm -f "$fixture/unrelated"
+   printf 'unrelated\n'
+   exit 0
+ fi
  /usr/bin/rm -f "$fixture/owned" ;;
 image)
 	printf 'inspect\n' >> "$fixture/actions"
@@ -99,7 +115,7 @@ run)
  ;;
 *) exit 2 ;;
 esac
-`, directory)
+`, directory, fixtureNamespace)
 	binary := filepath.Join(directory, string(runtime))
 	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -124,4 +140,28 @@ esac
 		}
 	})
 	return runner, directory
+}
+
+func writeFixtureMarker(t *testing.T, path ...string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(path...), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFixtureFile(t *testing.T, path ...string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(path...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func assertFixtureAbsent(t *testing.T, path ...string) {
+	t.Helper()
+	name := filepath.Join(path...)
+	if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected %s to be absent, stat error: %v", name, err)
+	}
 }

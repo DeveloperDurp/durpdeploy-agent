@@ -42,9 +42,7 @@ func TestContainer_PID_limit_is_required_only_when_launching_steps(t *testing.T)
 					t.Error(err)
 				}
 			})
-			if err := os.WriteFile(filepath.Join(directory, "actions"), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFixtureMarker(t, directory, "actions")
 			job := NewJob(JobConfig{
 				ScriptBody: "exit 0", ExecutionMode: agentproto.ExecutionContainer,
 				ContainerImage: "test/image", MaxRetries: 1,
@@ -58,11 +56,8 @@ func TestContainer_PID_limit_is_required_only_when_launching_steps(t *testing.T)
 			if !scenario.supported && !errors.Is(err, ErrContainerUnavailable) {
 				t.Fatalf("unsupported PID limit: %v", err)
 			}
-			actions, err := os.ReadFile(filepath.Join(directory, "actions"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(actions), "run\n") != scenario.supported {
+			actions := readFixtureFile(t, directory, "actions")
+			if strings.Contains(actions, "run\n") != scenario.supported {
 				t.Fatalf("container launch with PID support=%t: %s", scenario.supported, actions)
 			}
 		})
@@ -81,9 +76,7 @@ func TestContainer_PID_limit_support_is_rechecked_for_retries(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(directory, "runtime-info-after-run"), []byte(info), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(directory, "run-fail"), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFixtureMarker(t, directory, "run-fail")
 			job := NewJob(JobConfig{
 				ScriptBody: "exit 7", ExecutionMode: agentproto.ExecutionContainer,
 				ContainerImage: "test/image", MaxRetries: 1,
@@ -94,11 +87,8 @@ func TestContainer_PID_limit_support_is_rechecked_for_retries(t *testing.T) {
 			if !errors.Is(err, ErrContainerUnavailable) {
 				t.Fatalf("unsupported retry PID limit: %v", err)
 			}
-			actions, err := os.ReadFile(filepath.Join(directory, "actions"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Count(string(actions), "run\n") != 1 {
+			actions := readFixtureFile(t, directory, "actions")
+			if strings.Count(actions, "run\n") != 1 {
 				t.Fatalf("retry launched without PID support: %s", actions)
 			}
 		})

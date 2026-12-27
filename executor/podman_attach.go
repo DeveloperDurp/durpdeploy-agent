@@ -54,10 +54,7 @@ func (s *ContainerStage) keeperStream(ctx context.Context) io.ReadWriteCloser {
 	if !validPodmanID(s.keeperID) || !r.nativePodman() {
 		return nil
 	}
-	probe, done := context.WithTimeout(ctx, 500*time.Millisecond)
-	matches := r.podmanAPIMatches(probe)
-	done()
-	if !matches {
+	if !r.podmanAPIMatches(ctx) {
 		return nil
 	}
 	path := "http://runtime/v5.0.0/libpod/containers/" + s.keeperID +

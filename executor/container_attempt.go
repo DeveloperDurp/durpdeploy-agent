@@ -58,9 +58,7 @@ func (r *ContainerExecutor) runAttempt(
 		}
 	}
 	nonce := make([]byte, 12)
-	if _, err := rand.Read(nonce); err != nil {
-		return fmt.Errorf("name attempt: %w", err)
-	}
+	_, _ = rand.Read(nonce)
 	name := "durpdeploy-agent-" + hex.EncodeToString(nonce)
 	cidfile := ""
 	if r.nativePodman() {

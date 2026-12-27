@@ -51,10 +51,7 @@ func closeLiveArtifact(t *testing.T, stage *ContainerStage) {
 
 func assertLiveArtifactResourcesGone(t *testing.T, runner *ContainerExecutor) {
 	t.Helper()
-	containers, err := runner.ownedContainers(t.Context())
-	if err != nil || len(containers) != 0 {
-		t.Fatalf("retained containers: %v %v", containers, err)
-	}
+	assertNoLiveContainers(t, runner)
 	volumes, err := runner.command(t.Context(), "volume", "ls", quietFlag,
 		"--filter=label=io.durpdeploy.agentstage="+runner.namespace).Output()
 	if err != nil || len(strings.Fields(string(volumes))) != 0 {

@@ -1,8 +1,6 @@
 package executor
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,9 +17,7 @@ func TestContainer_attempts_preserve_isolation_without_resource_quotas(t *testin
 				attempts := 1
 				if scenario == "retries" {
 					attempts = 3
-					if err := os.WriteFile(filepath.Join(directory, "run-fail"), nil, 0600); err != nil {
-						t.Fatal(err)
-					}
+					writeFixtureMarker(t, directory, "run-fail")
 				}
 				job := NewJob(JobConfig{
 					ScriptBody: "exit 0", ExecutionMode: agentproto.ExecutionContainer,
@@ -33,11 +29,8 @@ func TestContainer_attempts_preserve_isolation_without_resource_quotas(t *testin
 				if (err != nil) != (scenario == "retries") {
 					t.Fatalf("execution result: %v", err)
 				}
-				raw, err := os.ReadFile(filepath.Join(directory, "argv-history"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				runs := strings.Split(strings.TrimSuffix(string(raw), "\x00\x00"), "\x00\x00")
+				raw := readFixtureFile(t, directory, "argv-history")
+				runs := strings.Split(strings.TrimSuffix(raw, "\x00\x00"), "\x00\x00")
 				if len(runs) != attempts {
 					t.Fatalf("got %d attempts, want %d", len(runs), attempts)
 				}
@@ -64,11 +57,8 @@ func TestContainer_attempts_preserve_isolation_without_resource_quotas(t *testin
 						}
 					}
 				}
-				actions, err := os.ReadFile(filepath.Join(directory, "actions"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if strings.Count(string(actions), "remove\n") != attempts {
+				actions := readFixtureFile(t, directory, "actions")
+				if strings.Count(actions, "remove\n") != attempts {
 					t.Fatalf("attempt cleanup: %s", actions)
 				}
 			})

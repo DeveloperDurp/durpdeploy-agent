@@ -80,9 +80,7 @@ func (r *ContainerExecutor) newStage(
 	claimArchive *os.File,
 ) (stage *ContainerStage, result error) {
 	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
-	}
+	_, _ = rand.Read(nonce[:])
 	name := "durpdeploy-agent-stage-" + hex.EncodeToString(nonce[:])
 	capacity, entries := r.stageCapacity(readOnly)
 	stage = &ContainerStage{

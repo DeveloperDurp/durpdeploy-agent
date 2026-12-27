@@ -78,16 +78,13 @@ func TestContainer_powershell_executes_complete_scripts(t *testing.T) {
 					script.exitCode,
 					err,
 				)
-				actions, err := os.ReadFile(filepath.Join(directory, "actions"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				actions := readFixtureFile(t, directory, "actions")
 				attempts := 1
 				if script.exitCode != 0 {
 					attempts = 2
 				}
-				if strings.Count(string(actions), "run\n") != attempts ||
-					strings.Count(string(actions), "remove\n") != attempts {
+				if strings.Count(actions, "run\n") != attempts ||
+					strings.Count(actions, "remove\n") != attempts {
 					t.Fatalf("attempt/cleanup count: %s", actions)
 				}
 			})

@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -21,9 +20,6 @@ func (r *ContainerExecutor) runtimeSocketMatches() bool {
 }
 
 func (r *ContainerExecutor) emptyInventory(ctx context.Context) bool {
-	if r.runtimeClient == nil {
-		return false
-	}
 	containersResult := make(chan bool, 1)
 	go func() {
 		var containers []json.RawMessage
@@ -133,9 +129,7 @@ func (r *ContainerExecutor) podmanInspectImage(ctx context.Context, name string)
 		image.Config == nil || !r.runtimeSocketMatches() {
 		return image, false
 	}
-	id := strings.TrimPrefix(image.ID, "sha256:")
-	_, err := hex.DecodeString(id)
-	return image, len(id) == 64 && err == nil
+	return image, validPodmanID(strings.TrimPrefix(image.ID, "sha256:"))
 }
 
 func newRuntimeClient(socketPath string) *http.Client {

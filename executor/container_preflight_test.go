@@ -3,10 +3,10 @@ package executor
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,9 +26,7 @@ func TestContainerIdleReconcilesAfterPodmanVersionChange(t *testing.T) {
 		}
 	})
 	runner.podmanVersion = "5.8.8"
-	if err := os.WriteFile(filepath.Join(directory, "owned"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeFixtureMarker(t, directory, "owned")
 	if err := runner.CheckIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -36,9 +34,7 @@ func TestContainerIdleReconcilesAfterPodmanVersionChange(t *testing.T) {
 	if err != nil || !strings.Contains(string(actions), "remove\n") {
 		t.Fatalf("version change did not reconcile owned resources: %s (%v)", actions, err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "unavailable"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeFixtureMarker(t, directory, "unavailable")
 	if err := runner.CheckIdle(t.Context()); !errors.Is(err, ErrContainerUnavailable) {
 		t.Fatalf("runtime outage after successful inventory: %v", err)
 	}
@@ -59,9 +55,7 @@ func TestClaimReadyRequiresCleanInventoryOnValidatedPodman(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			runner, directory := containerFixture(t, agentproto.RuntimePodman)
 			servePodmanClaimInventory(t, runner, scenario.volumes)
-			if err := os.WriteFile(filepath.Join(directory, "unavailable"), nil, 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeFixtureMarker(t, directory, "unavailable")
 			if err := runner.CheckIdle(t.Context()); !errors.Is(err, scenario.wantErr) {
 				t.Fatalf("claim readiness = %v, want %v", err, scenario.wantErr)
 			}
@@ -71,19 +65,20 @@ func TestClaimReadyRequiresCleanInventoryOnValidatedPodman(t *testing.T) {
 
 func servePodmanClaimInventory(t *testing.T, runner *ContainerExecutor, volumes string) {
 	t.Helper()
-	containersFilter := inventoryFilter("io.durpdeploy.agent=" + runner.namespace).Get("filters")
-	volumesFilter := inventoryFilter("io.durpdeploy.agentstage=" + runner.namespace).Get("filters")
+	const containersFilter = `{"label":["io.durpdeploy.agent=` + fixtureNamespace + `"]}`
+	const volumesFilter = `{"label":["io.durpdeploy.agentstage=` + fixtureNamespace + `"]}`
 	serveNativePodman(t, runner, func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		switch r.URL.Path {
 		case "/containers/json":
-			if query.Get("all") != "1" || query.Get("filters") != containersFilter {
-				t.Error("claim check did not inspect all owned containers")
+			if r.Method != http.MethodGet || len(query) != 2 ||
+				!slices.Equal(query["all"], []string{"1"}) || !slices.Equal(query["filters"], []string{containersFilter}) {
+				t.Errorf("unexpected container inventory request: %s %s", r.Method, r.URL)
 			}
 			_, _ = fmt.Fprint(w, "[]")
 		case "/volumes":
-			if query.Get("filters") != volumesFilter {
-				t.Error("claim check did not inspect owned staging volumes")
+			if r.Method != http.MethodGet || len(query) != 1 || !slices.Equal(query["filters"], []string{volumesFilter}) {
+				t.Errorf("unexpected volume inventory request: %s %s", r.Method, r.URL)
 			}
 			_, _ = fmt.Fprint(w, volumes)
 		default:
@@ -106,16 +101,7 @@ func TestPodmanSocketInfoPreservesRuntimeAndPIDValidation(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			runner, directory := containerFixture(t, agentproto.RuntimePodman)
-			socket := filepath.Join(t.TempDir(), "info.sock")
-			listener, err := net.Listen("unix", socket)
-			if err != nil {
-				t.Fatal(err)
-			}
-			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/_ping" && r.Method == http.MethodHead {
-					w.Header().Set("Libpod-API-Version", scenario.version)
-					return
-				}
+			serveNativePodmanVersion(t, runner, scenario.version, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v5.0.0/libpod/info" || r.Method != http.MethodGet {
 					w.WriteHeader(http.StatusNotFound)
 					return
@@ -123,21 +109,10 @@ func TestPodmanSocketInfoPreservesRuntimeAndPIDValidation(t *testing.T) {
 				_, _ = fmt.Fprintf(w,
 					`{"version":{"APIVersion":"5.8.9"},"host":{"hostname":"runtime",%s}}`,
 					scenario.host)
-			})}
-			go func() { _ = server.Serve(listener) }()
-			t.Cleanup(func() { _ = server.Close() })
-			runner.socketPath = socket
-			runner.socketInfo, err = os.Stat(socket)
-			if err != nil {
-				t.Fatal(err)
-			}
-			runner.runtimeClient = newRuntimeClient(socket)
-			runner.podmanVersion = "5.8.9"
+			})
 			runner.hostname = ""
-			if err := os.WriteFile(filepath.Join(directory, "unavailable"), nil, 0600); err != nil {
-				t.Fatal(err)
-			}
-			err = runner.requirePIDLimit(t.Context())
+			writeFixtureMarker(t, directory, "unavailable")
+			err := runner.requirePIDLimit(t.Context())
 			if !errors.Is(err, scenario.err) || runner.hostname != scenario.hostname {
 				t.Fatalf("native runtime host %q, PID validation: %v", runner.hostname, err)
 			}
