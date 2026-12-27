@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,6 +16,7 @@ func TestValidateZIPRejectsSizeAndTreeCollisions(t *testing.T) {
 		entries []zip.FileHeader
 	}{
 		{"declared bomb", []zip.FileHeader{{Name: "bomb", UncompressedSize64: uint64(MaxExtracted + 1)}}},
+		{"truncated body", []zip.FileHeader{{Name: "file", UncompressedSize64: 1}}},
 		{"file then child", []zip.FileHeader{{Name: "a"}, {Name: "a/b"}}},
 		{"child then file", []zip.FileHeader{{Name: "a/b"}, {Name: "a"}}},
 		{"duplicate", []zip.FileHeader{{Name: "a"}, {Name: "a"}}},
@@ -37,10 +36,7 @@ func TestValidateZIPRejectsSizeAndTreeCollisions(t *testing.T) {
 			if err := writer.Close(); err != nil {
 				t.Fatal(err)
 			}
-			filename := filepath.Join(t.TempDir(), "package.zip")
-			if err := os.WriteFile(filename, buffer.Bytes(), 0600); err != nil {
-				t.Fatal(err)
-			}
+			filename := writeZIP(t, buffer.Bytes())
 			// When
 			err := ValidateZIP(t.Context(), filename)
 			// Then
@@ -68,14 +64,7 @@ func TestValidateZIPRejectsUnstageablePathLengths(t *testing.T) {
 	for _, name := range []string{strings.Repeat("a", 256), strings.Repeat("dir/", 1001) + "file"} {
 		t.Run(fmt.Sprint(len(name)), func(t *testing.T) {
 			// Given
-			filename := filepath.Join(t.TempDir(), "package.zip")
-			if err := os.WriteFile(
-				filename,
-				zipFixture(t, name, 0644),
-				0600,
-			); err != nil {
-				t.Fatal(err)
-			}
+			filename := writeZIP(t, zipFixture(t, name, 0644))
 			// When
 			err := ValidateZIP(t.Context(), filename)
 			// Then

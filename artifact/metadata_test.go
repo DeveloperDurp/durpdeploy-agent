@@ -114,14 +114,7 @@ func (zeroReader) Read(
 
 func TestValidateZIPCancellationDuringMetadataParsing(t *testing.T) {
 	// Given
-	filename := filepath.Join(t.TempDir(), "cancelled.zip")
-	if err := os.WriteFile(
-		filename,
-		zipFixture(t, "file", 0644),
-		0600,
-	); err != nil {
-		t.Fatal(err)
-	}
+	filename := writeZIP(t, zipFixture(t, "file", 0644))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	// When

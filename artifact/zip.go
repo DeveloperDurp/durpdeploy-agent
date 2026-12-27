@@ -129,7 +129,14 @@ func processEntry(
 	if ctx.Err() != nil {
 		return size, ctx.Err()
 	}
-	if err != nil || size > remaining {
+	if err != nil {
+		var writeError *os.PathError
+		if errors.Is(err, io.ErrShortWrite) || errors.As(err, &writeError) && writeError.Op == "write" {
+			return size, err
+		}
+		return size, ErrInvalid
+	}
+	if size > remaining {
 		return size, ErrInvalid
 	}
 	return size, nil

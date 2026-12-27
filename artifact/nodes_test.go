@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -24,10 +22,7 @@ func TestValidateZIPBoundsImplicitDirectories(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	filename := filepath.Join(t.TempDir(), "implicit-parents.zip")
-	if err := os.WriteFile(filename, data.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
+	filename := writeZIP(t, data.Bytes())
 	// When
 	err := ValidateZIP(t.Context(), filename)
 	// Then

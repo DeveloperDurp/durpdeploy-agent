@@ -72,7 +72,7 @@ func PackWithPolicy(
 			if count > policy.Entries {
 				return ErrInvalid
 			}
-			header := packHeader(name, info)
+			header := PackHeader(name, info)
 			if header.Size > policy.PayloadBytes-total {
 				return ErrInvalid
 			}
@@ -97,7 +97,8 @@ func PackWithPolicy(
 	)
 }
 
-func packHeader(name string, info fs.FileInfo) *tar.Header {
+// PackHeader sets fixed TAR metadata for a regular file or directory.
+func PackHeader(name string, info fs.FileInfo) *tar.Header {
 	header := &tar.Header{
 		Name:     name,
 		Mode:     0644,
@@ -143,7 +144,8 @@ func UnpackWithPolicy(
 		}
 		defer func() { result = errors.Join(result, root.Close()) }()
 	}
-	archive := &io.LimitedReader{R: source, N: policy.ArchiveBytes + 1}
+	limit := policy.ArchiveBytes + 1
+	archive := &io.LimitedReader{R: source, N: limit}
 	bounded := &boundedReader{
 		cancelled: ctx.Err,
 		source:    archive,
@@ -159,7 +161,7 @@ func UnpackWithPolicy(
 			break
 		}
 		if err != nil {
-			return ErrInvalid
+			return tarReadError(err)
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(header.Name, "./"), "/")
 		if (name == "." || name == "") && header.Typeflag == tar.TypeDir &&
@@ -181,11 +183,18 @@ func UnpackWithPolicy(
 		}
 	}
 	bounded.remaining = 16 << 20
-	return validateTrailer(bounded, archive)
+	if err := validateTrailer(bounded); err != nil {
+		return err
+	}
+	// Match the server's minimum archive size without requiring a specific footer.
+	if limit-archive.N < 1024 || archive.N == 0 {
+		return ErrInvalid
+	}
+	return ctx.Err()
 }
 
 func validName(name string) bool {
-	return fs.ValidPath(name) && len(name) <= 4096 &&
+	return name != "." && fs.ValidPath(name) && len(name) <= 4096 &&
 		!strings.ContainsAny(name, "\\\x00")
 }
 
@@ -208,10 +217,7 @@ func validateEntry(
 		header.Size > policy.PayloadBytes-total {
 		return ErrInvalid
 	}
-	// Historical TAR files use NUL for regular entries; keep accepting them.
-	if !isDir && header.Typeflag != tar.TypeReg &&
-		header.Typeflag != 0 ||
-		isDir && header.Size != 0 {
+	if !isDir && header.Typeflag != tar.TypeReg || isDir && header.Size != 0 {
 		return ErrInvalid
 	}
 	seen[name] = isDir
@@ -256,9 +262,19 @@ func restoreEntry(root *os.Root, header *tar.Header, reader *tar.Reader) error {
 	return errors.Join(copyErr, file.Close())
 }
 
-func validateTrailer(bounded io.Reader, archive *io.LimitedReader) error {
+func tarReadError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ErrInvalid
+}
+
+func validateTrailer(bounded io.Reader) error {
 	trailer, err := io.ReadAll(io.LimitReader(bounded, (16<<20)+1))
-	if err != nil || len(trailer) > 16<<20 || archive.N == 0 {
+	if err != nil {
+		return tarReadError(err)
+	}
+	if len(trailer) > 16<<20 {
 		return ErrInvalid
 	}
 	for _, value := range trailer {

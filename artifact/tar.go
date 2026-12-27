@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/DeveloperDurp/durpdeploy-agent/internal/staging"
 )
 
 // WriteTar transports only the validated tree, with server-controlled metadata.
@@ -41,19 +43,7 @@ func WriteTar(
 			if err != nil {
 				return err
 			}
-			header := &tar.Header{
-				Name:     filepath.ToSlash(name),
-				Mode:     0644,
-				Size:     info.Size(),
-				Typeflag: tar.TypeReg,
-				Uid:      65534,
-				Gid:      65534,
-			}
-			if info.IsDir() {
-				header.Mode = 0755
-				header.Size = 0
-				header.Typeflag = tar.TypeDir
-			}
+			header := staging.PackHeader(filepath.ToSlash(name), info)
 			if err := writer.WriteHeader(header); err != nil {
 				return err
 			}

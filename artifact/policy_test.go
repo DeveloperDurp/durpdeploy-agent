@@ -33,11 +33,7 @@ func artifactPolicyFixture(t *testing.T, names ...string) string {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	filename := filepath.Join(t.TempDir(), "policy.zip")
-	if err := os.WriteFile(filename, data.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
-	return filename
+	return writeZIP(t, data.Bytes())
 }
 
 func TestArtifactPolicyExactBudgetsAndRejectionCleanup(t *testing.T) {
@@ -75,6 +71,21 @@ func TestArtifactPolicyExactBudgetsAndRejectionCleanup(t *testing.T) {
 	}
 }
 
+func TestZIPRejectsOversizedEntryBeforeCreation(t *testing.T) {
+	filename := artifactPolicyFixture(t, "one", "two")
+	policy := resourcepolicy.Defaults().Artifact
+	policy.ExtractedBytes = 7 // Both valid entries contain four bytes.
+	output := t.TempDir()
+	// Inspect the tree before ExtractZIPWithPolicy cleans up on failure.
+	if err := processZIP(t.Context(), filename, output, policy); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("oversized entry: %v", err)
+	}
+	entries, err := os.ReadDir(output)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "one" {
+		t.Fatalf("expected only the first entry: %v %v", entries, err)
+	}
+}
+
 func assertArtifactPolicyRejection(t *testing.T, filename string, policy resourcepolicy.Artifact, want error) {
 	t.Helper()
 	if err := ValidateZIPWithPolicy(t.Context(), filename, policy); !errors.Is(err, want) {
@@ -83,6 +94,11 @@ func assertArtifactPolicyRejection(t *testing.T, filename string, policy resourc
 	if directory, err := ExtractZIPWithPolicy(t.Context(), filename, policy); directory != "" || !errors.Is(err, want) {
 		t.Fatalf("extraction: directory=%q error=%v", directory, err)
 	}
+	assertNoPartialExtraction(t, filename)
+}
+
+func assertNoPartialExtraction(t *testing.T, filename string) {
+	t.Helper()
 	entries, err := os.ReadDir(filepath.Dir(filename))
 	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(filename) {
 		t.Fatalf("partial extraction retained: %v %v", entries, err)
@@ -241,10 +257,7 @@ func TestArtifactPolicyMetadataBudgetExcludesPayload(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	filename := filepath.Join(t.TempDir(), "stored.zip")
-	if err := os.WriteFile(filename, data.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
+	filename := writeZIP(t, data.Bytes())
 	policy := resourcepolicy.Defaults().Artifact
 	policy.MetadataBytes = 8192
 	if err := ValidateZIPWithPolicy(t.Context(), filename, policy); err != nil {

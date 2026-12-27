@@ -5,34 +5,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/iotest"
 )
 
 func TestRoundTripPrivateFilesAndEmptyDirectories(t *testing.T) {
-	directory := t.TempDir()
-	if err := os.MkdirAll(
-		filepath.Join(directory, "nested", "empty"),
-		0700,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(
-		filepath.Join(directory, "nested", "data"),
-		[]byte("contents"),
-		0600,
-	); err != nil {
-		t.Fatal(err)
-	}
-	var archive bytes.Buffer
-	if err := Pack(t.Context(), directory, &archive); err != nil {
-		t.Fatal(err)
-	}
+	_, archive, _ := stagingPolicyFixture(t)
 	output := t.TempDir()
 	if err := Unpack(
 		t.Context(),
-		bytes.NewReader(archive.Bytes()),
+		bytes.NewReader(archive),
 		output,
 	); err != nil {
 		t.Fatal(err)
@@ -137,5 +123,83 @@ func TestUnpackAcceptsContainerTarRoot(t *testing.T) {
 		"",
 	); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func singleEntryTAR(t *testing.T, name string, kind byte, data string) []byte {
+	t.Helper()
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	if err := writer.WriteHeader(&tar.Header{Name: name, Typeflag: kind, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return archive.Bytes()
+}
+
+func TestUnpackAcceptsLegacyRegularFile(t *testing.T) {
+	archive := singleEntryTAR(t, "file", tar.TypeReg, "ok")
+	// tar.Writer normalizes NUL type flags, so patch the header and its checksum.
+	header := archive[:512]
+	header[156] = 0
+	copy(header[148:156], "        ")
+	sum := 0
+	for _, b := range header {
+		sum += int(b)
+	}
+	copy(header[148:156], fmt.Sprintf("%06o\x00 ", sum))
+
+	output := t.TempDir()
+	if err := Unpack(t.Context(), bytes.NewReader(archive), output); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(output, "file")); err != nil || string(data) != "ok" {
+		t.Fatalf("legacy file: %q %v", data, err)
+	}
+}
+
+func TestUnpackArchiveMinimumAndRootMarkers(t *testing.T) {
+	check := func(name string, archive []byte, want error) {
+		t.Run(name, func(t *testing.T) {
+			for _, output := range []string{"", t.TempDir()} {
+				err := Unpack(t.Context(), bytes.NewReader(archive), output)
+				if !errors.Is(err, want) {
+					t.Errorf("extract=%t: got %v, want %v", output != "", err, want)
+				}
+			}
+		})
+	}
+	check("empty input", nil, ErrInvalid)
+	check("one block", make([]byte, 512), ErrInvalid)
+	check("empty archive", make([]byte, 1024), nil)
+	// A header and padded body meet the server minimum even without a footer.
+	check("no footer", singleEntryTAR(t, "file", tar.TypeReg, "ok")[:1024], nil)
+	for _, name := range []string{".", "./."} {
+		check("directory "+name, singleEntryTAR(t, name, tar.TypeDir, ""), nil)
+		check("regular "+name, singleEntryTAR(t, name, tar.TypeReg, ""), ErrInvalid)
+	}
+}
+
+func TestUnpackPreservesReadCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Unpack(ctx, bytes.NewReader(make([]byte, 1024)), ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled context: %v", err)
+	}
+	for stage, prefix := range map[string]int{"header": 0, "trailer": 1024} {
+		t.Run(stage, func(t *testing.T) {
+			for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+				reader := io.MultiReader(bytes.NewReader(make([]byte, prefix)), iotest.ErrReader(want))
+				err := Unpack(t.Context(), reader, "")
+				if !errors.Is(err, want) || errors.Is(err, ErrInvalid) {
+					t.Fatalf("got %v, want %v", err, want)
+				}
+			}
+		})
 	}
 }

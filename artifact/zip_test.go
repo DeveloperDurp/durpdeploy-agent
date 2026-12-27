@@ -9,6 +9,15 @@ import (
 	"testing"
 )
 
+func writeZIP(t *testing.T, data []byte) string {
+	t.Helper()
+	filename := filepath.Join(t.TempDir(), "package.zip")
+	if err := os.WriteFile(filename, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return filename
+}
+
 func zipFixture(t testing.TB, name string, mode os.FileMode) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
@@ -39,14 +48,7 @@ func TestExtractZIPRejectsUnsafeEntries(t *testing.T) {
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			// Given
-			filename := filepath.Join(t.TempDir(), "package.zip")
-			if err := os.WriteFile(
-				filename,
-				zipFixture(t, fixture.name, fixture.mode),
-				0600,
-			); err != nil {
-				t.Fatal(err)
-			}
+			filename := writeZIP(t, zipFixture(t, fixture.name, fixture.mode))
 			// When
 			_, err := ExtractZIP(t.Context(), filename)
 			// Then

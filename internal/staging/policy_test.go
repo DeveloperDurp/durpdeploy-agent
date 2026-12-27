@@ -110,36 +110,29 @@ func TestStagingPolicyRejectsBeforeIO(t *testing.T) {
 	}
 }
 
-func TestStagingPolicyCopiesAndConcurrentCalls(t *testing.T) {
+func TestStagingPolicyIgnoresEnvironmentChanges(t *testing.T) {
 	root, archive, policy := stagingPolicyFixture(t)
 	var output bytes.Buffer
 	writer := &policyMutationWriter{target: &output, mutate: func() {
-		policy.PayloadBytes = 1
-		policy.Entries = 1
-		policy.ArchiveBytes = 1025
 		t.Setenv("DURPDEPLOY_AGENT_LIMITS_STAGING_PAYLOAD_BYTES", "1")
 	}}
 	if err := PackWithPolicy(t.Context(), root, writer, policy); err != nil || !bytes.Equal(output.Bytes(), archive) {
-		t.Fatalf("caller or environment mutation changed snapshot: %v", err)
+		t.Fatalf("environment mutation changed snapshot: %v", err)
 	}
-	results := make(chan error, 2)
-	for _, payloadBytes := range []int64{8, 7} {
-		limits := resourcepolicy.Staging{PayloadBytes: payloadBytes, Entries: 3, ArchiveBytes: int64(len(archive))}
-		go func() { results <- UnpackWithPolicy(t.Context(), bytes.NewReader(archive), "", limits) }()
-	}
-	accepted, rejected := 0, 0
-	for range 2 {
-		err := <-results
-		if err == nil {
-			accepted++
-		} else if errors.Is(err, ErrInvalid) {
-			rejected++
-		} else {
-			t.Fatal(err)
-		}
-	}
-	if accepted != 1 || rejected != 1 {
-		t.Fatalf("policies leaked between calls: accepted=%d rejected=%d", accepted, rejected)
+}
+
+func TestStagingPolicyIndependentConcurrentCalls(t *testing.T) {
+	_, archive, policy := stagingPolicyFixture(t)
+	for _, budget := range []int64{7, 8} {
+		t.Run(fmt.Sprint(budget), func(t *testing.T) {
+			t.Parallel()
+			limits := policy
+			limits.PayloadBytes = budget
+			err := UnpackWithPolicy(t.Context(), bytes.NewReader(archive), "", limits)
+			if budget == 8 && err != nil || budget == 7 && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("independent payload budget %d: %v", budget, err)
+			}
+		})
 	}
 }
 
