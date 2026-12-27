@@ -23,7 +23,6 @@ func TestConfiguredExecutorCapturesStartupSettings(t *testing.T) {
 	settings.Hostname = "second-host"
 	settings.ExtraScrubPatterns = "OTHER_[0-9]+"
 	second := NewExecutorWithSettings(settings, nil)
-	settings.Hostname = "mutated-after-construction"
 	for _, scenario := range []struct {
 		executor              *Executor
 		host, masked, visible string

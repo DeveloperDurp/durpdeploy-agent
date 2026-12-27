@@ -10,25 +10,24 @@ import (
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
+func failFirstOutput(failure error) Callbacks {
+	failed := false
+	return NewCallbacks(CallbacksConfig{WriteLog: func(line string) error {
+		if failed || strings.HasPrefix(line, "Execution location:") {
+			return nil
+		}
+		failed = true
+		return failure
+	}})
+}
+
 func TestContainer_log_delivery_failure_stops_retries(t *testing.T) {
 	for _, runtime := range []agentproto.ContainerRuntime{agentproto.RuntimeDocker, agentproto.RuntimePodman} {
 		t.Run(string(runtime), func(t *testing.T) {
 			// Given
 			runner, directory := containerFixture(t, runtime)
-			calls := 0
 			failure := errors.New("log endpoint unavailable")
-			callbacks := NewCallbacks(
-				CallbacksConfig{WriteLog: func(line string) error {
-					if strings.HasPrefix(line, "Execution location:") {
-						return nil
-					}
-					calls++
-					if calls == 1 {
-						return failure
-					}
-					return nil
-				}},
-			)
+			callbacks := failFirstOutput(failure)
 			// When
 			err := NewExecutorWithContainers(
 				runner,

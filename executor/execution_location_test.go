@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,35 +37,33 @@ func TestContainerLogsPhysicalHostAndEveryAttempt(t *testing.T) {
 			)
 
 			// Then: each attempt's location precedes its output.
-			if err == nil {
-				t.Fatal("failure script succeeded")
-			}
+			requireExitCode(t, err, 127)
 			var locations []string
-			lastLocation := false
+			ready := 0
 			for _, line := range logs {
 				if strings.HasPrefix(line, "Execution location:") {
 					locations = append(locations, line)
-					lastLocation = true
 				}
 				if line == "ready" {
-					if !lastLocation {
-						t.Fatal("script output preceded its execution location")
+					ready++
+					if len(locations) != ready {
+						t.Fatalf("script output out of order: %v", logs)
 					}
-					lastLocation = false
 				}
 			}
-			if len(locations) != 2 || locations[0] == locations[1] {
-				t.Fatalf("retry locations=%v", locations)
+			if ready != 2 || len(locations) != 2 || locations[0] == locations[1] {
+				t.Fatalf("want location and output for both attempts: %v", logs)
 			}
 			host := "physical-docker"
 			if runtime == agentproto.RuntimePodman {
 				host = "physical-podman"
 			}
-			for _, line := range locations {
+			for index, line := range locations {
 				for _, field := range []string{
 					`host="` + host + `"`, `mode=container`,
 					`runtime="` + string(runtime) + `"`,
 					`image="sha256:fixed"`, `interpreter="bash"`,
+					fmt.Sprintf("attempt=%d", index+1),
 				} {
 					if !strings.Contains(line, field) {
 						t.Errorf("execution location missing %q: %s", field, line)

@@ -28,9 +28,7 @@ func TestHostLogsPhysicalLocationBeforeEveryAttempt(t *testing.T) {
 	)
 
 	// Then: each interpreter launch has its physical location first.
-	if err == nil {
-		t.Fatal("failure script succeeded")
-	}
+	requireExitCode(t, err, 4)
 	attempts := 0
 	for index, line := range logs {
 		if line != "script-output" {

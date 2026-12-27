@@ -55,16 +55,17 @@ func TestStepMarshalJSON_includesNonBashInterpreter(t *testing.T) {
 	}
 }
 
+var interpreterCases = []struct {
+	interpreter Interpreter
+	extension   string
+}{
+	{InterpreterBash, ".sh"},
+	{InterpreterPwsh, ".ps1"},
+	{InterpreterPython3, ".py"},
+}
+
 func TestExecutor_usesFixedInterpreterAndScratchExtension(t *testing.T) {
-	tests := []struct {
-		interpreter Interpreter
-		extension   string
-	}{
-		{InterpreterBash, ".sh"},
-		{InterpreterPwsh, ".ps1"},
-		{InterpreterPython3, ".py"},
-	}
-	for _, test := range tests {
+	for _, test := range interpreterCases {
 		t.Run(string(test.interpreter), func(t *testing.T) {
 			binDir := t.TempDir()
 			executable := filepath.Join(binDir, string(test.interpreter))
@@ -106,15 +107,7 @@ func TestExecutor_usesFixedInterpreterAndScratchExtension(t *testing.T) {
 func TestExecutor_ExecuteSteps_runsMixedInterpretersInOrder(t *testing.T) {
 	binDir := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "selected")
-	tests := []struct {
-		interpreter Interpreter
-		extension   string
-	}{
-		{InterpreterBash, ".sh"},
-		{InterpreterPwsh, ".ps1"},
-		{InterpreterPython3, ".py"},
-	}
-	for _, test := range tests {
+	for _, test := range interpreterCases {
 		executable := filepath.Join(binDir, string(test.interpreter))
 		wrapper := "#!/bin/sh\n" +
 			"case \"$1\" in *" + test.extension + ") ;; *) exit 91 ;; esac\n" +
@@ -125,8 +118,8 @@ func TestExecutor_ExecuteSteps_runsMixedInterpretersInOrder(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", binDir)
-	steps := make([]Step, 0, len(tests))
-	for index, test := range tests {
+	steps := make([]Step, 0, len(interpreterCases))
+	for index, test := range interpreterCases {
 		steps = append(steps, Step{
 			Name:        string(test.interpreter),
 			ScriptBody:  "true",

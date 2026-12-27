@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,8 +58,24 @@ func TestStep_legacy_serialization_refuses_lossy_downgrades(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if protocol != agentproto.AgentV3 &&
-						(strings.Contains(string(raw), "execution_mode") || strings.Contains(string(raw), "container_image") || strings.Contains(string(raw), "variable_names")) {
+					if step.Interpreter == InterpreterPython3 && !strings.Contains(string(raw), `"interpreter":"python3"`) {
+						t.Fatalf("missing Python interpreter: %s", raw)
+					}
+					if protocol == agentproto.AgentV3 {
+						var wire struct {
+							Mode  agentproto.ExecutionMode `json:"execution_mode"`
+							Image string                   `json:"container_image"`
+							Names []string                 `json:"variable_names"`
+						}
+						if err := json.Unmarshal(raw, &wire); err != nil {
+							t.Fatal(err)
+						}
+						if wire.Mode != step.ExecutionMode || wire.Image != step.ContainerImage ||
+							!slices.Equal(wire.Names, step.VariableNames) {
+							t.Fatalf("serialized %s, want execution fields from %+v", raw, step)
+						}
+					} else if strings.Contains(string(raw), "execution_mode") ||
+						strings.Contains(string(raw), "container_image") || strings.Contains(string(raw), "variable_names") {
 						t.Fatalf("legacy fields: %s", raw)
 					}
 				},

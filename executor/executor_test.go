@@ -29,6 +29,8 @@ func TestExecutor_Succeeds_when_script_exits_zero(t *testing.T) {
 	// Given
 	var logs []string
 	executor := newExecutorForTest(t)
+	executor.deadlineGrace = func() { t.Error("deadline cleanup after success") }
+	executor.killGroup = func(pgid int) { t.Errorf("killed process group %d after success", pgid) }
 	job := NewJob(JobConfig{Name: "ok", ScriptBody: "echo complete"})
 
 	// When
@@ -105,20 +107,19 @@ func TestExecutor_ReturnsFailure_when_script_exits_nonzero(t *testing.T) {
 	)
 
 	// Then
-	if err == nil {
-		t.Fatal("execute succeeded, want failure")
-	}
+	requireExitCode(t, err, 7)
 }
 
 func TestExecutor_Retries_when_prior_attempt_fails(t *testing.T) {
 	// Given
-	marker := filepath.Join(t.TempDir(), "attempted")
+	marker := filepath.Join(t.TempDir(), "already attempted")
 	var logs []string
 	executor := newExecutorForTest(t)
 	job := NewJob(JobConfig{
-		Name:       "retry",
-		ScriptBody: "test -f " + marker + " || { touch " + marker + "; exit 1; }; echo complete",
-		MaxRetries: 1,
+		Name:        "retry",
+		Environment: map[string]string{"MARKER": marker},
+		ScriptBody:  `test -f "$MARKER" || { touch "$MARKER"; exit 1; }; echo complete`,
+		MaxRetries:  1,
 	})
 
 	// When
@@ -171,22 +172,29 @@ func TestExecutor_ReturnsTimeout_when_step_exceeds_deadline(t *testing.T) {
 }
 
 func TestExecutor_StopsRetries_when_cancelled(t *testing.T) {
-	// Given
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	executor := newExecutorForTest(t)
-	job := NewJob(
-		JobConfig{Name: "cancel", ScriptBody: "exit 1", MaxRetries: 1},
-	)
-
-	// When
-	err := executor.Execute(ctx, job, NewCallbacks(CallbacksConfig{
-		Cancelled: func() bool { return true },
-	}))
-
-	// Then
-	if !errors.Is(err, ErrCancelled) {
-		t.Fatalf("execute error = %v, want ErrCancelled", err)
+	for _, cancelAfter := range []int{0, 1} {
+		t.Run(fmt.Sprintf("after-%d-launches", cancelAfter), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if cancelAfter == 0 {
+				cancel()
+			}
+			started := 0
+			job := NewJob(JobConfig{Name: "cancel", ScriptBody: "exit 1", MaxRetries: 1})
+			err := newExecutorForTest(t).Execute(ctx, job, NewCallbacks(CallbacksConfig{
+				TrackProcessGroup: func(int) { started++ },
+				Cancelled:         func() bool { return started >= cancelAfter },
+				WriteLog: func(line string) error {
+					if strings.Contains(line, "retrying") {
+						t.Errorf("retry after cancellation: %s", line)
+					}
+					return nil
+				},
+			}))
+			if !errors.Is(err, ErrCancelled) || started != cancelAfter {
+				t.Fatalf("execute error = %v, starts = %d, want ErrCancelled after %d", err, started, cancelAfter)
+			}
+		})
 	}
 }
 
@@ -226,79 +234,36 @@ func TestExecutor_RedactsSecrets_when_writing_logs(t *testing.T) {
 	}
 }
 
-func TestExecutor_Fails_when_log_persistence_fails(t *testing.T) {
-	// Given
-	persistenceErr := errors.New("persist deployment log")
-	executor := newExecutorForTest(t)
-	job := NewJob(JobConfig{Name: "persist", ScriptBody: "echo complete"})
-
-	// When
-	err := executor.Execute(
-		context.Background(),
-		job,
-		NewCallbacks(CallbacksConfig{
-			WriteLog: func(string) error { return persistenceErr },
-		}),
-	)
-
-	// Then
-	if !errors.Is(err, persistenceErr) {
-		t.Fatalf("execute error = %v, want persistence error", err)
-	}
-}
-
 func TestExecutor_ExecuteSteps_stops_after_first_failed_step(t *testing.T) {
 	// Given
-	marker := filepath.Join(t.TempDir(), "second-step-ran")
-	executor := newExecutorForTest(t)
-
-	// When
-	err := executor.ExecuteSteps(context.Background(), ExecutionConfig{
-		DeploymentID: 1,
-		Steps: []Step{
-			{Name: "fail", ScriptBody: "exit 1"},
-			{
-				Name:       "must not run",
-				ScriptBody: "touch " + marker,
-			},
-		},
-	})
-
-	// Then
-	if err == nil {
-		t.Fatal("execute steps succeeded, want failure")
-	}
-	if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("second step marker error = %v, want not exist", statErr)
-	}
-}
-
-func TestExecutor_ExecuteSteps_reports_finished_step(t *testing.T) {
-	// Given
-	executor := newExecutorForTest(t)
+	marker := filepath.Join(t.TempDir(), "third step ran")
 	var finished []string
 
 	// When
-	err := executor.ExecuteSteps(context.Background(), ExecutionConfig{
+	err := newExecutorForTest(t).ExecuteSteps(t.Context(), ExecutionConfig{
 		DeploymentID: 1,
+		Environment:  map[string]string{"MARKER": marker},
 		Steps: []Step{
 			{Name: "pass", ScriptBody: "true"},
 			{Name: "fail", ScriptBody: "exit 1"},
+			{Name: "must not run", ScriptBody: `touch "$MARKER"`},
 		},
 		StepFinished: func(step Step, stepErr error) {
-			finished = append(
-				finished,
-				step.Name+":"+fmt.Sprint(stepErr == nil),
-			)
+			finished = append(finished, step.Name)
+			if step.Name == "fail" {
+				requireExitCode(t, stepErr, 1)
+			} else if stepErr != nil {
+				t.Errorf("step %q: %v", step.Name, stepErr)
+			}
 		},
 	})
 
 	// Then
-	if err == nil {
-		t.Fatal("execute steps succeeded, want failure")
+	requireExitCode(t, err, 1)
+	if !slices.Equal(finished, []string{"pass", "fail"}) {
+		t.Fatalf("finished callbacks = %q, want pass then fail", finished)
 	}
-	want := []string{"pass:true", "fail:false"}
-	if !slices.Equal(finished, want) {
-		t.Fatalf("finished callbacks = %q, want %q", finished, want)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("third step marker error = %v, want not exist", err)
 	}
 }

@@ -1,3 +1,5 @@
+//go:build linux
+
 package executor
 
 import (
@@ -24,7 +26,9 @@ func TestArtifactPathIsAvailableWithVariableAllowlist(t *testing.T) {
 		ArtifactDirectory: "package", StageDirectory: "package-output",
 		VariableNames: []string{"ALLOWED"},
 		Environment:   map[string]string{"ALLOWED": "selected", "HIDDEN": "secret"},
-		ScriptBody:    `test "$ALLOWED" = selected; test -z "${HIDDEN:-}"; cp "$ARTIFACT_PATH/input" "$DURPDEPLOY_STAGE_DIR/output"`,
+		ScriptBody: `test "$ALLOWED" = selected &&
+test -z "${HIDDEN+x}" &&
+cp "$ARTIFACT_PATH/input" "$DURPDEPLOY_STAGE_DIR/output"`,
 	}), Callbacks{})
 	if err != nil {
 		t.Fatal(err)

@@ -48,7 +48,8 @@ func TestExecutionPolicyCapturesRetryBudget(t *testing.T) {
 	job := NewJob(JobConfig{ScriptBody: "exit 7", MaxRetries: 11})
 	started := 0
 	err := withRetries.Execute(t.Context(), job, NewCallbacks(CallbacksConfig{TrackProcessGroup: func(int) { started++ }}))
-	if err == nil || errors.Is(err, resourcepolicy.ErrExecutionLimits) || started != 12 {
+	requireExitCode(t, err, 7)
+	if errors.Is(err, resourcepolicy.ErrExecutionLimits) || started != 12 {
 		t.Fatalf("raised retry budget: error=%v starts=%d", err, started)
 	}
 	err = withoutRetries.Execute(t.Context(), job, Callbacks{})
@@ -132,8 +133,13 @@ func TestExecutionPolicyInvalidConfigurationAndLargestRetry(t *testing.T) {
 	policy := resourcepolicy.Defaults().Execution
 	policy.MaxRetries = int64(^uint(0)>>1) - 1
 	runner := NewExecutorWithExecutionPolicy(StartupSettings{ExecutionBoundary: "service"}, policy, nil)
-	if err := runner.Execute(t.Context(), NewJob(JobConfig{ScriptBody: "exit 0", MaxRetries: int(policy.MaxRetries)}), Callbacks{}); err != nil {
-		t.Fatal(err)
+	started := 0
+	job := NewJob(JobConfig{ScriptBody: "exit 0", MaxRetries: int(policy.MaxRetries)})
+	err := runner.Execute(t.Context(), job, NewCallbacks(CallbacksConfig{
+		TrackProcessGroup: func(int) { started++ },
+	}))
+	if err != nil || started != 1 {
+		t.Fatalf("largest retry budget: error=%v starts=%d, want one successful launch", err, started)
 	}
 }
 

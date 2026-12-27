@@ -1,80 +1,66 @@
+//go:build linux
+
 package executor
 
 import (
 	"context"
 	"testing"
+	"time"
 )
-
-func TestExecutor_SkipsDeadlineCleanup_when_attempt_succeeds(t *testing.T) {
-	// Given
-	executor := newExecutorForTest(t)
-	graceCalled := make(chan struct{}, 1)
-	killCalled := make(chan int, 1)
-	executor.deadlineGrace = func() { graceCalled <- struct{}{} }
-	executor.killGroup = func(pgid int) { killCalled <- pgid }
-	job := NewJob(JobConfig{Name: "success", ScriptBody: "exit 0"})
-
-	// When
-	err := executor.Execute(context.Background(), job, Callbacks{})
-
-	// Then
-	if err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	select {
-	case <-graceCalled:
-		t.Fatal("deadline cleanup started after successful attempt")
-	default:
-	}
-	select {
-	case pgid := <-killCalled:
-		t.Fatalf("killed process group %d after successful attempt", pgid)
-	default:
-	}
-}
 
 func TestExecutor_KillsCapturedProcessGroup_when_attempt_cancelled(
 	t *testing.T,
 ) {
 	// Given
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	executor := newExecutorForTest(t)
 	graceStarted := make(chan struct{})
 	releaseGrace := make(chan struct{})
 	killCalled := make(chan int, 1)
-	processStarted := make(chan struct{})
+	var tracked int
 	executor.deadlineGrace = func() {
 		close(graceStarted)
-		<-releaseGrace
+		select {
+		case <-releaseGrace:
+		case <-t.Context().Done():
+		}
 	}
 	executor.killGroup = func(pgid int) { killCalled <- pgid }
-	job := NewJob(JobConfig{Name: "cancel", ScriptBody: "sleep 30"})
+	job := NewJob(JobConfig{Name: "cancel", ScriptBody: "exec sleep 30"})
 	executeDone := make(chan error, 1)
 	go func() {
 		executeDone <- executor.Execute(ctx, job, NewCallbacks(CallbacksConfig{
-			TrackProcessGroup: func(int) { close(processStarted) },
+			TrackProcessGroup: func(pgid int) {
+				tracked = pgid
+				cancel()
+			},
 		}))
 	}()
 
 	// When
-	<-processStarted
-	cancel()
-	<-graceStarted
-	close(releaseGrace)
-	err := <-executeDone
+	select {
+	case <-graceStarted:
+		close(releaseGrace)
+	case err := <-executeDone:
+		t.Fatalf("execution returned before deadline cleanup: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("deadline cleanup did not start")
+	}
 
 	// Then
-	if err == nil {
-		t.Fatal("execute succeeded after cancellation")
+	select {
+	case err := <-executeDone:
+		if err == nil {
+			t.Fatal("execute succeeded after cancellation")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("execution did not finish after deadline cleanup")
 	}
 	select {
 	case pgid := <-killCalled:
-		if pgid <= 0 {
-			t.Fatalf(
-				"killed process group = %d, want captured positive ID",
-				pgid,
-			)
+		if tracked <= 0 || pgid != tracked {
+			t.Fatalf("killed process group = %d, tracked = %d", pgid, tracked)
 		}
 	default:
 		t.Fatal("deadline cleanup did not kill the captured process group")

@@ -18,18 +18,8 @@ func TestExecutor_log_failure_does_not_repeat_host_side_effects(t *testing.T) {
 			MaxRetries: 2,
 		},
 	)
-	calls := 0
 	failure := errors.New("log upload timed out")
-	callbacks := NewCallbacks(CallbacksConfig{WriteLog: func(line string) error {
-		if strings.HasPrefix(line, "Execution location:") {
-			return nil
-		}
-		calls++
-		if calls == 1 {
-			return failure
-		}
-		return nil
-	}})
+	callbacks := failFirstOutput(failure)
 	// When
 	err := newExecutorForTest(t).Execute(t.Context(), job, callbacks)
 	// Then

@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,47 +25,27 @@ func TestStagedHostAttemptStopsBackgroundWriters(t *testing.T) {
 				pidPath := filepath.Join(directory, "child")
 				job := NewJob(JobConfig{
 					StageDirectory: directory,
+					Timeout:        10 * time.Second,
 					ScriptBody: fmt.Sprintf(
-						"%s\nwhile test ! -s %q; do sleep 0.01; done\nexit %d",
-						launch, pidPath, exit),
+						"%s\nwhile test ! -s \"$DURPDEPLOY_STAGE_DIR/child\"; do sleep 0.01; done\nexit %d",
+						launch, exit),
 				})
-				err := newExecutorForTest(
-					t,
-				).Execute(t.Context(), job, Callbacks{})
-				if (err != nil) != (exit != 0) {
-					t.Fatalf("exit %d: %v", exit, err)
-				}
+				executeErr := newExecutorForTest(t).Execute(t.Context(), job, Callbacks{})
 				data, err := os.ReadFile(pidPath)
 				if err != nil {
 					t.Fatal(err)
 				}
 				pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-				if err != nil {
-					t.Fatal(err)
+				if err != nil || pid <= 1 {
+					t.Fatalf("invalid child PID %q: %v", data, err)
 				}
-				t.Cleanup(func() {
-					process, err := os.FindProcess(pid)
-					if err == nil {
+				if _, err := os.Stat(fmt.Sprintf("/proc/%d/stat", pid)); !errors.Is(err, os.ErrNotExist) {
+					if process, findErr := os.FindProcess(pid); findErr == nil {
 						_ = process.Kill()
 					}
-				})
-				deadline := time.Now().Add(time.Second)
-				for {
-					status, err := os.ReadFile(
-						fmt.Sprintf("/proc/%d/stat", pid),
-					)
-					if os.IsNotExist(err) ||
-						strings.Contains(string(status), ") Z ") {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatalf(
-							"background writer survived attempt: %s",
-							status,
-						)
-					}
-					time.Sleep(10 * time.Millisecond)
+					t.Fatalf("child %d was not reaped at completion: %v", pid, err)
 				}
+				requireExitCode(t, executeErr, exit)
 			})
 		}
 	}

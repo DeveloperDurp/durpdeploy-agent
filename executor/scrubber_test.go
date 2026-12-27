@@ -1,25 +1,14 @@
 package executor
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// makeFake assembles a fake-secret literal at runtime from parts so this
-// source file does not contain a contiguous scanner-matching substring.
-// GitHub push-protection and most source-level secret scanners match the
-// raw text, not the AST — a single `"AKIA" + "IOSFODNN7EXAMPLE"` is still
-// one long match. Splitting at the provider's signature boundary
-// ("AKIA" / "ghp_") is the durable fix: the runtime value is byte-
-// identical so the scrubber test still exercises the real pattern, but
-// no scanner has a contiguous hit.
-//
-// ponytail: keep the split AT or AFTER the provider signature, not before
-// (a too-eager split defeats the test). The parts below were chosen so
-// the joined string matches the scrubber's exact regex.
+// Split synthetic tokens at the provider signature so source scanners
+// never see a complete token, but the scrubber receives the full value.
 func makeFake(parts ...string) string {
-	out := ""
-	for _, p := range parts {
-		out += p
-	}
-	return out
+	return strings.Join(parts, "")
 }
 
 func TestScrubber_LiteralSecret(t *testing.T) {
@@ -42,16 +31,7 @@ func TestScrubber_MultilineLiteralSecret(t *testing.T) {
 }
 
 func TestScrubber_OverlappingSecrets_LongestFirst(t *testing.T) {
-	s := NewScrubber([]string{"SECRET", "SECRET_EXTENDED"})
-	got := s.Scrub("value=SECRET_EXTENDED")
-	want := "value=[REDACTED]"
-	if got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-}
-
-func TestScrubber_SubstringSecrets(t *testing.T) {
-	s := NewScrubber([]string{"PASSWORD", "PASS"})
+	s := NewScrubber([]string{"PASS", "PASSWORD"})
 	got := s.Scrub("PASSWORD and PASS both present")
 	want := "[REDACTED] and [REDACTED] both present"
 	if got != want {
@@ -131,11 +111,7 @@ func TestScrubber_NoFalsePositives(t *testing.T) {
 }
 
 func TestScrubber_CustomPattern(t *testing.T) {
-	// Save original and restore after test
-	old := commonSecretPatterns
-	defer func() { commonSecretPatterns = old }()
-
-	commonSecretPatterns = append(commonSecretPatterns, `CUSTOM_PAT_[0-9]+`)
+	t.Setenv("DURPDEPLOY_EXTRA_SCRUB_PATTERNS", `CUSTOM_PAT_[0-9]+`)
 	s := NewScrubber(nil)
 	got := s.Scrub("connecting to CUSTOM_PAT_12345 now")
 	want := "connecting to [REDACTED] now"
