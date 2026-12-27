@@ -10,18 +10,9 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY cmd/agent ./cmd/agent
-COPY artifact ./artifact
-COPY bootstrap ./bootstrap
-COPY configuration ./configuration
-COPY executor ./executor
-COPY internal ./internal
-COPY payload ./payload
-COPY protocol ./protocol
-COPY resourcepolicy ./resourcepolicy
-COPY state ./state
-COPY transport ./transport
-COPY scripts/build_metadata.sh scripts/build_agent.sh ./scripts/
+COPY --parents cmd/agent artifact bootstrap configuration executor internal \
+    payload protocol resourcepolicy state transport \
+    scripts/build_metadata.sh scripts/build_agent.sh ./
 ARG BUILD_VERSION=dev
 ARG BUILD_COMMIT=unknown
 ARG BUILD_NUMBER=unknown

@@ -48,6 +48,11 @@ uses Go's embedded VCS revision and modification status when available. Use
 
 ## Containers and release binaries
 
+Building the image requires a builder that supports `COPY --parents`.
+Use the [Dockerfile frontend](https://docs.docker.com/reference/dockerfile/#copy---parents)
+1.20 or later, or Podman with [Buildah 1.40 or later](https://buildah.io/releases/).
+This requirement applies only when building from source.
+
 `make container` forwards the metadata to the Dockerfile. A direct Docker build
 can use the same inputs from a Bash shell:
 

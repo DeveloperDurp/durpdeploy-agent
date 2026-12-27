@@ -26,7 +26,8 @@ BUILD_COMMIT=$commit BUILD_NUMBER=$number BUILD_MODIFIED=false \
 cp scripts/testdata/agent_build_identity_contract_test.go "$fixture"
 cp scripts/testdata/agent_build_identity_contract_browser_test.go "$browser_fixture"
 cd "$server"
+# Two pairing modes each run four browser checks with a two-minute timeout.
 DURPDEPLOY_AGENT_E2E_BINARY="$directory/tagged-agent" \
 DURPDEPLOY_AGENT_E2E_UPGRADE_BINARY="$directory/development-agent" \
-	bash scripts/go_test.sh -race -count=1 -timeout=6m -v \
+	bash scripts/go_test.sh -race -count=1 -timeout=18m -v \
 	-run '^TestAgentBuildIdentityFleetE2E$' ./internal/agentserver
