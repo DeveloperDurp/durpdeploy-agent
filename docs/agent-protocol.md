@@ -23,6 +23,9 @@ The header does not replace mutual TLS authentication or certificate pinning.
 Request JSON and encrypted payload schemas remain unchanged.
 The executable accepts validated custom policies and requires matching acknowledgements before execution.
 Server dispatch enforcement remains pending in the coordinated rollout.
+Some legacy servers echo a well-formed digest while enforcing their own local
+limits. A matching reply alone cannot prove the server checked compatibility.
+Confirm server support before relying on custom limits for dispatch.
 
 Package support uses the optional `X-DurpDeploy-Artifact: artifact/1` poll capability.
 Package jobs also require `X-DurpDeploy-Staging: staging/1`.

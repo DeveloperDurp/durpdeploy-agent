@@ -657,11 +657,14 @@ is not a database, and restoring it to another host transfers the identity.
 ## Safety rules
 
 Do not route port 23187 through Caddy. Do not use a central CA, trust-on-first-
-use, SSH, a trust-all TLS setting, inbound agent ports, or a shared agent state
-directory. Do not give an agent the server database, server secret key, Docker
-socket, or control-plane state directory.
+use, SSH, a trust-all TLS setting, or a shared agent state directory. Limit
+inbound agent access to the temporary pairing listener. Never give an agent
+the server database, server secret key, or control-plane state directory.
+Keep the agent socket-free unless you explicitly enable
+[container steps](#container-step-execution-agent3). Never mount a runtime
+socket in a step container.
 
 For protocol details and fixed timing limits, see
-[`agent-protocol.md`](agent-protocol.md). For server deployment and backup
-operations, see [`deploy.md`](deploy.md) and
-[`backup-restore.md`](backup-restore.md).
+[`agent-protocol.md`](agent-protocol.md). The control-plane repository covers
+[server deployment](https://gitlab.durp.info/durfy/apps/durpdeploy/-/blob/main/docs/deploy.md)
+and [backup and restore](https://gitlab.durp.info/durfy/apps/durpdeploy/-/blob/main/docs/backup-restore.md).

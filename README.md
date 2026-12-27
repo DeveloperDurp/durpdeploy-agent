@@ -13,7 +13,7 @@ agent and child interpreters have zero Linux capabilities.
 
 ## Build
 
-Requires Go 1.25.7 or newer.
+Use Go 1.25.14 or newer. [go.mod](go.mod) sets the minimum version.
 
 ```sh
 make build
@@ -25,8 +25,8 @@ GitLab CI publishes `registry.durp.info/durfy/apps/durp-deploy-agent` for `linux
 `linux/arm64` after the tests and container contract pass. Pushes to `main`
 publish a development version, the short commit SHA, and `latest` as image tags.
 Pushes of valid semantic `v*` tags publish the normalized tag name and `latest`.
-Merge requests and other branches run checks
-without publishing application images. Tagged releases also include standalone Linux binaries.
+Feature branches run checks through merge request pipelines. These pipelines
+do not publish application images. Tagged releases also include standalone Linux binaries.
 
 The Kubernetes CI runner uses amd64 jobs, Docker-in-Docker, and disposable
 systemd test containers for local Docker sockets and rootless Podman. ARM64

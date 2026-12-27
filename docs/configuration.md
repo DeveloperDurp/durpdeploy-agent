@@ -259,7 +259,7 @@ Existing servers retain their current dispatch behavior until coordinated server
 
 ## Dependency license
 
-The loader uses `go.yaml.in/yaml/v3` version `v3.0.5`.
+The loader uses `go.yaml.in/yaml/v3`. See [go.mod](../go.mod) for the selected version.
 Its source uses MIT and Apache-2.0 licenses and declares no module dependencies.
 The upstream module includes `LICENSE` and `NOTICE` files.
 Required notices are retained in [third_party/go-yaml](../third_party/go-yaml/).

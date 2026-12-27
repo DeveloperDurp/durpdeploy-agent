@@ -47,14 +47,15 @@ Chromium screenshots under `.ci/agent-version-ui/`.
 Three additional blocking jobs run directly in Harbor-proxied Go/tool images;
 they do not need Docker or rootless Podman. Image publication waits for all three.
 
-- `lint` uses golangci-lint `v2.15.0` with its standard linters, including
-  staticcheck and errcheck. The full repository must pass; there is no baseline
+- `lint` uses the golangci-lint image pinned in [the pipeline](../.gitlab-ci.yml)
+  with its standard linters, including staticcheck and errcheck.
+  The full repository must pass without a baseline
   exception. Run `bash scripts/ci/go-check.sh lint` locally with that version
   installed, or use its Harbor-proxied image.
 - `vulnerability` runs govulncheck `v1.9.0` against `./...` and the Go standard
-  library using the job's Go `1.26.12` toolchain and the current Go vulnerability
+  library using the `.go-check` image's Go toolchain and the current Go vulnerability
   database. Reachable vulnerabilities or scan errors fail the job. Run
-  `bash scripts/ci/go-check.sh vulnerability` locally with Go 1.26.12 or newer.
+  `bash scripts/ci/go-check.sh vulnerability` locally with the same Go version.
 - `fuzz` runs 30 seconds per target with two workers: protocol decoding,
   ZIP extraction, and encrypted payload opening. It checks strict JSON
   boundaries, staging confinement/cleanup, and recipient/deployment binding
@@ -132,7 +133,7 @@ including UID 10001, zero capabilities, no new privileges, a read-only root,
 writable private state, CPU/memory/PID limits, and stamped build identity.
 `AGENT_CONTAINER_CONTRACT_RUNTIME=docker make container-contract` reproduces
 the runtime choice; local `make container-contract` still defaults to Podman.
-The current runtime base is Alpine 3.24.
+The final stage of the [Dockerfile](../Dockerfile) pins the Alpine runtime version.
 
 The same job rebuilds the pinned `v0.1.1` agent source at
 `32a7c5575b0985960f12581385361894061ad29f` as a previous-version fixture. Only its
@@ -156,8 +157,8 @@ runtime image config to both platform manifests and the multi-platform index.
 The verifier hashes all referenced blobs. `make check` includes corruption,
 wrong-runtime, stale-proof, wrong-commit and missing/duplicate-platform cases.
 
-`image-scan` scans the amd64 variant of that exact OCI layout with Trivy
-`0.76.0`. Both the scanner and vulnerability database come through Harbor's
+`image-scan` scans the amd64 variant of that exact OCI layout with the Trivy
+image pinned in the pipeline. The scanner and vulnerability database use Harbor's
 `github` proxy. The full JSON report and CycloneDX SBOM include the image's OS
 packages and detected Go binaries. Any HIGH or CRITICAL vulnerability with an
 available fix fails the job; unfixed findings remain visible in the full report.
