@@ -2,11 +2,7 @@
 
 package executor
 
-import (
-	"errors"
-
-	"github.com/DeveloperDurp/durpdeploy-agent/resourcepolicy"
-)
+import "github.com/DeveloperDurp/durpdeploy-agent/resourcepolicy"
 
 // NewExecutorForAgentTest creates an unsandboxed executor for the agent's
 // subprocess protocol tests. It is unavailable from ordinary builds.
@@ -22,8 +18,6 @@ func NewExecutorForAgentTestWithSettings(settings StartupSettings, container *Co
 
 // NewExecutorForAgentTestWithExecutionPolicy bypasses only the service boundary.
 func NewExecutorForAgentTestWithExecutionPolicy(settings StartupSettings, policy resourcepolicy.Execution, container *ContainerExecutor) *Executor {
-	executor := NewExecutorWithExecutionPolicy(settings, policy, container)
-	_, scrubErr := NewScrubberWithPatterns(nil, settings.ExtraScrubPatterns)
-	executor.sandboxErr = errors.Join(scrubErr, policy.Validate())
-	return executor
+	settings.ExecutionBoundary = "service"
+	return NewExecutorWithExecutionPolicy(settings, policy, container)
 }

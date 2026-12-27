@@ -73,13 +73,11 @@ type Executor struct {
 
 // NewExecutorWithContainers keeps host execution inside its existing boundary.
 func NewExecutorWithContainers(container *ContainerExecutor) *Executor {
-	executor := NewExecutor()
-	executor.container = container
-	return executor
+	return NewExecutorWithSettings(startupSettingsFromEnvironment(), container)
 }
 
 func NewExecutor() *Executor {
-	return NewExecutorWithSettings(startupSettingsFromEnvironment(), nil)
+	return NewExecutorWithContainers(nil)
 }
 
 func stepContextError(ctx context.Context) error {
@@ -177,12 +175,7 @@ func (e *Executor) runAttempt(
 			return errors.Join(err, cleanupErr)
 		}
 	} else if err != nil && stepCtx.Err() != nil {
-		cleanupDone := make(chan struct{})
-		go func(pgid int) {
-			defer close(cleanupDone)
-			e.killAfterDeadline(pgid)
-		}(pgid)
-		<-cleanupDone
+		e.killAfterDeadline(pgid)
 	}
 	return finishAttemptLogs(stepCtx, job, writer, attempt, timeout, err)
 }
@@ -212,9 +205,6 @@ func finishAttemptLogs(
 		}
 		if writeErr := writer.write(message); writeErr != nil {
 			return writeErr
-		}
-		if flushErr := writer.flush(); flushErr != nil {
-			return flushErr
 		}
 	}
 	return err
@@ -250,5 +240,5 @@ func (e *Executor) killAfterDeadline(pgid int) {
 		e.killGroup(pgid)
 		return
 	}
-	killProcessGroup(pgid)
+	KillProcessGroup(pgid)
 }

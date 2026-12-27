@@ -80,7 +80,7 @@ func TestExecutionHostnameRequiresPhysicalNameInContainer(t *testing.T) {
 	t.Setenv("DURPDEPLOY_AGENT_HOSTNAME", "")
 
 	// When: its execution hostname is requested.
-	host := executionHostname("")
+	host := configuredExecutionHostname(NewExecutor().hostnameOverride(), "")
 
 	// Then: it does not present the supervisor hostname as a physical host.
 	if host != "unknown" {
@@ -93,7 +93,7 @@ func TestExecutionHostnameUsesOperatorName(t *testing.T) {
 	t.Setenv("DURPDEPLOY_AGENT_HOSTNAME", "operator-physical-host")
 
 	// When: an execution location is resolved.
-	host := executionHostname("runtime-reported-host")
+	host := configuredExecutionHostname(NewExecutor().hostnameOverride(), "runtime-reported-host")
 
 	// Then: the configured physical name wins.
 	if host != "operator-physical-host" {

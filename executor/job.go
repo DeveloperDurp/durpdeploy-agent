@@ -1,9 +1,11 @@
 package executor
 
 import (
-	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
+	"maps"
 	"slices"
 	"time"
+
+	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
 // JobConfig supplies the values copied into an immutable Job.
@@ -45,10 +47,6 @@ type Job struct {
 }
 
 func NewJob(config JobConfig) Job {
-	environment := make(map[string]string, len(config.Environment))
-	for key, value := range config.Environment {
-		environment[key] = value
-	}
 	return Job{
 		artifactDirectory: config.ArtifactDirectory,
 		artifactVolume:    config.ArtifactVolume,
@@ -63,7 +61,7 @@ func NewJob(config JobConfig) Job {
 		interpreter:       normalizeInterpreter(config.Interpreter),
 		timeout:           config.Timeout,
 		maxRetries:        config.MaxRetries,
-		environment:       environment,
+		environment:       maps.Clone(config.Environment),
 		secrets:           slices.Clone(config.Secrets),
 	}
 }

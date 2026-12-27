@@ -56,7 +56,3 @@ func (e *Executor) scrubber(secrets []string) (*Scrubber, error) {
 	}
 	return NewScrubberWithPatterns(secrets, e.startupSettings.ExtraScrubPatterns)
 }
-
-func validateExecutionBoundary() error {
-	return validateConfiguredExecutionBoundary(os.Getenv("DURPDEPLOY_AGENT_EXECUTION_BOUNDARY"))
-}

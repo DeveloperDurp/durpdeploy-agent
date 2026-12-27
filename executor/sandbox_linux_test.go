@@ -7,9 +7,10 @@ import "testing"
 func TestExecutionBoundary_AllowsServiceMode(t *testing.T) {
 	// Given
 	t.Setenv("DURPDEPLOY_AGENT_EXECUTION_BOUNDARY", "service")
+	t.Setenv("DURPDEPLOY_EXTRA_SCRUB_PATTERNS", "")
 
 	// When
-	err := validateExecutionBoundary()
+	err := NewExecutor().sandboxErr
 
 	// Then
 	if err != nil {
@@ -20,8 +21,9 @@ func TestExecutionBoundary_AllowsServiceMode(t *testing.T) {
 func TestSandbox_FailsClosed_WhenServiceBoundaryMissing(t *testing.T) {
 	// Given
 	t.Setenv("DURPDEPLOY_AGENT_EXECUTION_BOUNDARY", "")
+	t.Setenv("DURPDEPLOY_EXTRA_SCRUB_PATTERNS", "")
 	// When
-	err := validateExecutionBoundary()
+	err := NewExecutor().sandboxErr
 
 	// Then
 	if err == nil {

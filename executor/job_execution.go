@@ -144,15 +144,12 @@ func retryError(err error, callbacks Callbacks) error {
 }
 
 func writeRetry(writer *redactingWriter, job Job, attempt int) error {
-	if err := writer.write(fmt.Sprintf(
+	return writer.write(fmt.Sprintf(
 		"step %q: retrying (attempt %d of %d)\n",
 		job.name,
 		attempt+1,
 		job.maxRetries+1,
-	)); err != nil {
-		return err
-	}
-	return writer.flush()
+	))
 }
 
 func (job *Job) setManagedPaths() error {

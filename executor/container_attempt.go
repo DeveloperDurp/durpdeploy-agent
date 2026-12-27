@@ -171,7 +171,7 @@ func (r *ContainerExecutor) runAttempt(
 	}
 	err := cmd.Wait()
 	if stepCtx.Err() != nil {
-		killProcessGroup(cmd.Process.Pid)
+		KillProcessGroup(cmd.Process.Pid)
 	}
 	// A killed client does not prove a killed container; removal always runs above.
 	if err != nil {

@@ -3,14 +3,12 @@
 package executor
 
 import (
+	"math"
 	"os/exec"
 	"syscall"
 )
 
-// setPgid configures cmd to run in its own process group so that
-// killProcessGroup can kill the whole tree (bash + anything it spawned)
-// instead of just the bash PID, which otherwise leaves grandchildren
-// orphaned (P1-3).
+// setPgid gives the command its own process group for cancellation.
 func setPgid(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -18,20 +16,16 @@ func setPgid(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
-// killProcessGroup SIGKILLs the given process group. pgid must be a
-// positive, real process group ID: syscall.Kill treats a negative pgid
-// argument of 0 or less as "kill(-0)"/"kill(-1)", which targets every
-// process in the caller's group (or, for -1, every process the caller
-// is allowed to signal) — i.e. it can kill the server itself. Callers
-// must guard against an unset/zero pgid before calling this.
-func killProcessGroup(pgid int) {
-	if pgid <= 0 {
+// KillProcessGroup terminates a process tree previously reported by Executor.
+func KillProcessGroup(pgid int) {
+	if !validProcessGroupID(pgid) {
 		return
 	}
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
-// KillProcessGroup terminates a process tree previously reported by Executor.
-func KillProcessGroup(pgid int) {
-	killProcessGroup(pgid)
+func validProcessGroupID(pgid int) bool {
+	// Reject special kill targets 0 and -1, including values that would
+	// truncate to them when passed to the kernel as a signed pid_t.
+	return pgid > 1 && pgid <= math.MaxInt32
 }

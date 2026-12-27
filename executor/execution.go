@@ -27,18 +27,17 @@ type Step struct {
 // MarshalJSON keeps Bash compatible with strict agent/1 payload decoders.
 func (s Step) MarshalJSON() ([]byte, error) {
 	type wireStep Step
-	copy := s
-	if err := copy.ValidateExecution(); err != nil {
+	if err := s.ValidateExecution(); err != nil {
 		return nil, err
 	}
-	interpreter := normalizeInterpreter(copy.Interpreter)
+	interpreter := normalizeInterpreter(s.Interpreter)
 	if _, err := agentproto.ParseInterpreter(string(interpreter)); err != nil {
 		return nil, err
 	}
 	if interpreter == InterpreterBash {
-		copy.Interpreter = ""
+		s.Interpreter = ""
 	}
-	return json.Marshal(wireStep(copy))
+	return json.Marshal(wireStep(s))
 }
 
 // MarshalForProtocol refuses lossy downgrades. Servers must select a compatible
@@ -52,20 +51,17 @@ func (s Step) MarshalForProtocol(
 	if err := s.ValidateExecution(); err != nil {
 		return nil, err
 	}
-	copy := s
 	if version != agentproto.AgentV3 {
-		if s.ExecutionMode == agentproto.ExecutionContainer ||
-			s.ContainerImage != "" ||
-			len(s.VariableNames) != 0 {
+		if s.ExecutionMode == agentproto.ExecutionContainer || len(s.VariableNames) != 0 {
 			return nil, agentproto.ErrUnsupportedProtocol
 		}
-		copy.ExecutionMode = ""
+		s.ExecutionMode = ""
 		if version == agentproto.AgentV1 &&
 			normalizeInterpreter(s.Interpreter) != InterpreterBash {
 			return nil, agentproto.ErrUnsupportedProtocol
 		}
 	}
-	return json.Marshal(copy)
+	return json.Marshal(s)
 }
 
 var ErrInvalidStepExecution = errors.New("invalid step execution configuration")
@@ -123,9 +119,7 @@ type ExecutionConfig struct {
 	StepFinished      func(Step, error)
 }
 
-// ExecuteSteps runs steps in order, stopping at the first failed or cancelled
-// step. Both the server and pull agents use this path so process, sandbox,
-// redaction, retry, and cancellation behavior remains identical.
+// ExecuteSteps runs steps in order until one fails or is cancelled.
 func (e *Executor) ExecuteSteps(
 	ctx context.Context,
 	config ExecutionConfig,
