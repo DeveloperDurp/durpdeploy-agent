@@ -18,7 +18,7 @@ func TestPairingSession_Pair_rejects_stale_pending_copy(t *testing.T) {
 		Code:          code,
 		ObservedAgent: agentPin,
 		ServerPin:     testPin(t, "b"),
-		PullEndpoint:  testPullEndpoint(t),
+		PullEndpoint:  testPullEndpoint(t, "https://server.example.test"),
 	}
 	session := testPairingSession(t, PairingOffer{
 		Code:      code,
@@ -79,11 +79,24 @@ func TestDecodeRequest_rejects_duplicate_pair_field(t *testing.T) {
 	}
 }
 
-func testPullEndpoint(t *testing.T) PullEndpoint {
+func testPullEndpoint(t *testing.T, raw string) PullEndpoint {
 	t.Helper()
-	endpoint, err := ParsePullEndpoint("https://server.example.test")
+	endpoint, err := ParsePullEndpoint(raw)
 	if err != nil {
 		t.Fatalf("ParsePullEndpoint(): %v", err)
 	}
 	return endpoint
+}
+
+func TestParsePullEndpoint_preserves_paths_without_query_or_fragment(t *testing.T) {
+	const base = "https://server.example.test:443/agent/v1"
+	for _, suffix := range []string{"?", "?q=1", "#", "#fragment"} {
+		if _, err := ParsePullEndpoint(base + suffix); !errors.Is(err, ErrInvalidPullEndpoint) {
+			t.Errorf("suffix %q: %v", suffix, err)
+		}
+	}
+	const escaped = base + "/a%3Fb%23c"
+	if got := testPullEndpoint(t, escaped).String(); got != escaped {
+		t.Fatalf("endpoint = %q, want %q", got, escaped)
+	}
 }

@@ -62,22 +62,27 @@ func FuzzOpenEnvelope(f *testing.F) {
 		if err != nil || !bytes.Equal(opened, plaintext) {
 			t.Fatalf("payload roundtrip changed: %v", err)
 		}
-		var tampered envelope
-		if err := json.Unmarshal(encoded, &tampered); err != nil {
-			t.Fatal(err)
-		}
-		ciphertext, err := base64.RawStdEncoding.DecodeString(tampered.Ciphertext)
-		if err != nil || len(ciphertext) == 0 {
-			t.Fatalf("accepted invalid ciphertext: %v", err)
-		}
-		ciphertext[0] ^= 1
-		tampered.Ciphertext = base64.RawStdEncoding.EncodeToString(ciphertext)
-		mutated, err := json.Marshal(tampered)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if data, err := Open(identity, 42, mutated); err == nil || data != nil {
-			t.Fatal("modified ciphertext passed authentication")
-		}
+		checkModifiedCiphertext(t, identity, encoded)
 	})
+}
+
+func checkModifiedCiphertext(t *testing.T, identity agenttls.Identity, encoded []byte) {
+	t.Helper()
+	var tampered envelope
+	if err := json.Unmarshal(encoded, &tampered); err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, err := base64.RawStdEncoding.DecodeString(tampered.Ciphertext)
+	if err != nil || len(ciphertext) == 0 {
+		t.Fatalf("accepted invalid ciphertext: %v", err)
+	}
+	ciphertext[0] ^= 1
+	tampered.Ciphertext = base64.RawStdEncoding.EncodeToString(ciphertext)
+	mutated, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := Open(identity, 42, mutated); err == nil || data != nil {
+		t.Fatal("modified ciphertext passed authentication")
+	}
 }

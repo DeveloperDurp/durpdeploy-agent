@@ -1,6 +1,7 @@
 package agentpayload
 
 import (
+	"crypto/ed25519"
 	"testing"
 
 	"github.com/DeveloperDurp/durpdeploy-agent/transport"
@@ -40,29 +41,10 @@ func TestEnvelope_opensOnlyForRecipientAndDeployment(t *testing.T) {
 	if _, err := Open(recipient, 43, envelope); err == nil {
 		t.Fatal("different deployment opened envelope")
 	}
-}
-
-func TestEnvelope_rejectsTampering(t *testing.T) {
-	// Given
-	identity := testIdentity(t)
-	envelope, err := Seal(
-		identity.Certificate.Certificate[0],
-		42,
-		[]byte("payload"),
-	)
-	if err != nil {
-		t.Fatalf("seal envelope: %v", err)
+	if data, err := Open(recipient, 42, envelope[:len(envelope)-1]); err == nil || data != nil {
+		t.Fatal("truncated envelope accepted")
 	}
-	tampered := append([]byte(nil), envelope...)
-	tampered[len(tampered)-1] ^= 1
-
-	// When
-	_, err = Open(identity, 42, tampered)
-
-	// Then
-	if err == nil {
-		t.Fatal("tampered envelope opened")
-	}
+	checkModifiedCiphertext(t, recipient, envelope)
 }
 
 func testIdentity(t *testing.T) agenttls.Identity {
@@ -72,4 +54,19 @@ func testIdentity(t *testing.T) agenttls.Identity {
 		t.Fatalf("create identity: %v", err)
 	}
 	return identity
+}
+
+func TestOpen_rejects_short_identity_keys(t *testing.T) {
+	recipient := testIdentity(t)
+	encoded, err := Seal(recipient.Certificate.Certificate[0], 42, []byte("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := recipient.Certificate.PrivateKey.(ed25519.PrivateKey)
+	for _, size := range []int{ed25519.PrivateKeySize - 1, ed25519.SeedSize, 0} {
+		recipient.Certificate.PrivateKey = private[:size:size]
+		if data, err := Open(recipient, 42, encoded); err == nil || data != nil {
+			t.Errorf("accepted %d-byte identity key", size)
+		}
+	}
 }

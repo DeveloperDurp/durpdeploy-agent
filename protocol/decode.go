@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,47 +14,83 @@ type wireProtocolEnvelope struct {
 	Protocol json.RawMessage `json:"protocol"`
 }
 
-type versionedMessage interface {
-	protocolVersion() ProtocolVersion
-}
-
 type validatedMessage interface {
 	validateMessage() error
 }
 
+type logBatchMessage interface{ logBatchRequest() }
+
 func DecodeRequest[T Request](body io.Reader) (T, error) {
+	var zero T
+	// Embedded log requests inherit the same byte limit as the batch itself.
+	if _, ok := any(zero).(logBatchMessage); ok {
+		batch, err := decodeMessage[T](body, MaxLogBatchBytes, ErrLogBatchTooLarge)
+		if err != nil {
+			return zero, err
+		}
+		switch b := any(batch).(type) {
+		case LogBatchRequest:
+			err = validateLogEvents(b.Events)
+		case *LogBatchRequest:
+			err = validateLogEvents(b.Events)
+		default:
+			err = validateEmbeddedLogBatch(reflect.ValueOf(batch))
+		}
+		if err != nil {
+			return zero, err
+		}
+		return batch, nil
+	}
 	return decodeMessage[T](body, MaxRequestBytes, ErrRequestTooLarge)
 }
 
 func DecodeLogBatch(body io.Reader) (LogBatchRequest, error) {
-	batch, err := decodeMessage[LogBatchRequest](
-		body,
-		MaxLogBatchBytes,
-		ErrLogBatchTooLarge,
-	)
-	if err != nil {
-		return LogBatchRequest{}, err
+	return DecodeRequest[LogBatchRequest](body)
+}
+
+// A promoted method can panic when an intermediate embedded pointer is nil.
+// Follow only the embedded batches, skipping absent optional values.
+func validateEmbeddedLogBatch(value reflect.Value) error {
+	value = reflect.Indirect(value)
+	if !value.IsValid() {
+		return nil
 	}
-	if len(batch.Events) > MaxLogEvents {
-		return LogBatchRequest{}, protocolError(
+	if value.Type() == reflect.TypeFor[LogBatchRequest]() {
+		// Read the public field even when the batch is an unexported alias.
+		return validateLogEvents(value.FieldByName("Events").Interface().([]LogEvent))
+	}
+	for i := range value.NumField() {
+		field := value.Type().Field(i)
+		if field.Anonymous && field.Type.Implements(reflect.TypeFor[logBatchMessage]()) {
+			if err := validateEmbeddedLogBatch(value.Field(i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateLogEvents(events []LogEvent) error {
+	if len(events) > MaxLogEvents {
+		return protocolError(
 			"events",
 			ReasonLimit,
 			ErrLogEventLimit,
 		)
 	}
-	for _, event := range batch.Events {
+	for _, event := range events {
 		if len(event.Line) > MaxLogLineBytes {
-			return LogBatchRequest{}, protocolError(
+			return protocolError(
 				"events.line",
 				ReasonLimit,
 				ErrLogLineTooLarge,
 			)
 		}
 	}
-	return batch, nil
+	return nil
 }
 
-func decodeMessage[T versionedMessage](
+func decodeMessage[T Request](
 	body io.Reader,
 	maxBytes int,
 	limitError error,
@@ -88,9 +125,6 @@ func decodeMessage[T versionedMessage](
 	decoder := jsonDecoder(payload)
 	if err := decoder.Decode(&request); err != nil {
 		return request, decodeError(err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return request, protocolError("request", ReasonInvalid, ErrInvalidJSON)
 	}
 	if request.protocolVersion() != wireProtocol {
 		return request, protocolError(

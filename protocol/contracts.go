@@ -83,7 +83,8 @@ type LogBatchRequest struct {
 	Events     []LogEvent `json:"events"`
 }
 
-func (LogBatchRequest) agentRequest() {}
+func (LogBatchRequest) agentRequest()    {}
+func (LogBatchRequest) logBatchRequest() {}
 
 type ResultState string
 
@@ -116,7 +117,7 @@ type ResultRequest struct {
 func (ResultRequest) agentRequest() {}
 
 func (r ResultRequest) validateMessage() error {
-	if r.State == ResultCleanupUnconfirmed && r.Protocol != AgentV3 {
+	if r.State == "" || (r.State == ResultCleanupUnconfirmed && r.Protocol != AgentV3) {
 		return protocolError("state", ReasonInvalid, ErrInvalidResultState)
 	}
 	return nil

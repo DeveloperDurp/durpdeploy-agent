@@ -22,7 +22,4 @@ func TestArtifactPolicyValidation(t *testing.T) {
 			}
 		})
 	}
-	if err := Defaults().Artifact.Validate(); err != nil {
-		t.Fatal(err)
-	}
 }

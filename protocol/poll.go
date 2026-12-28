@@ -7,8 +7,6 @@ type PollRequest struct {
 	ExecutionCapabilities
 	AgentVersion          AgentVersion  `json:"agent_version"`
 	SupportedInterpreters []Interpreter `json:"supported_interpreters,omitempty"`
-	supportedPresent      bool
-	executionPresent      bool
 }
 
 func (PollRequest) agentRequest() {}
@@ -20,6 +18,10 @@ func (r PollRequest) MarshalJSON() ([]byte, error) {
 	}
 	if r.Protocol == AgentV1 {
 		return json.Marshal(v1Poll{r.Protocol, r.AgentVersion})
+	}
+	supported := r.SupportedInterpreters
+	if supported == nil {
+		supported = []Interpreter{}
 	}
 	if r.Protocol == AgentV3 {
 		type v3Poll struct {
@@ -38,17 +40,9 @@ func (r PollRequest) MarshalJSON() ([]byte, error) {
 		if capabilities.ExecutionModes == nil {
 			capabilities.ExecutionModes = []ExecutionMode{}
 		}
-		supported := r.SupportedInterpreters
-		if supported == nil {
-			supported = []Interpreter{}
-		}
 		return json.Marshal(
 			v3Poll{r.ProtocolEnvelope, capabilities, r.AgentVersion, supported},
 		)
-	}
-	supported := r.SupportedInterpreters
-	if supported == nil {
-		supported = []Interpreter{}
 	}
 	type v2Poll struct {
 		Protocol              ProtocolVersion `json:"protocol"`
@@ -77,10 +71,10 @@ func (r *PollRequest) UnmarshalJSON(data []byte) error {
 	r.Protocol = wire.Protocol
 	r.AgentVersion = wire.AgentVersion
 	r.ExecutionCapabilities = ExecutionCapabilities{}
-	r.executionPresent = len(wire.ExecutionModes) != 0 ||
+	executionPresent := len(wire.ExecutionModes) != 0 ||
 		len(wire.ContainerRuntimes) != 0 ||
 		len(wire.ContainerInterpreters) != 0
-	if r.Protocol != AgentV3 && r.executionPresent {
+	if r.Protocol != AgentV3 && executionPresent {
 		return protocolError("capabilities", ReasonUnknown, ErrUnknownField)
 	}
 	if r.Protocol == AgentV3 {
@@ -112,8 +106,7 @@ func (r *PollRequest) UnmarshalJSON(data []byte) error {
 			return err
 		}
 	}
-	r.supportedPresent = len(wire.SupportedInterpreters) != 0
-	if !r.supportedPresent {
+	if len(wire.SupportedInterpreters) == 0 {
 		r.SupportedInterpreters = nil
 		return nil
 	}
@@ -128,30 +121,26 @@ func (r *PollRequest) UnmarshalJSON(data []byte) error {
 }
 
 func (r PollRequest) validateMessage() error {
-	if r.Protocol == AgentV1 && r.supportedPresent {
+	if r.Protocol == AgentV1 && r.SupportedInterpreters != nil {
 		return protocolError(
 			"supported_interpreters",
 			ReasonUnknown,
 			ErrUnknownField,
 		)
 	}
-	if (r.Protocol == AgentV2 || r.Protocol == AgentV3) && !r.supportedPresent {
+	if (r.Protocol == AgentV2 || r.Protocol == AgentV3) && r.SupportedInterpreters == nil {
 		return protocolError(
 			"supported_interpreters",
 			ReasonInvalid,
 			ErrInvalidJSON,
 		)
 	}
-	seen := make(map[Interpreter]struct{}, len(r.SupportedInterpreters))
-	for _, interpreter := range r.SupportedInterpreters {
-		if _, exists := seen[interpreter]; exists {
-			return protocolError(
-				"supported_interpreters",
-				ReasonDuplicate,
-				ErrDuplicateInterpreter,
-			)
-		}
-		seen[interpreter] = struct{}{}
+	if hasDuplicates(r.SupportedInterpreters) {
+		return protocolError(
+			"supported_interpreters",
+			ReasonDuplicate,
+			ErrDuplicateInterpreter,
+		)
 	}
 	if r.Protocol == AgentV3 {
 		return r.validate(r.SupportedInterpreters)

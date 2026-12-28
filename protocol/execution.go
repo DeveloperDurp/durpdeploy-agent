@@ -89,23 +89,14 @@ func (c ExecutionCapabilities) validate(host []Interpreter) error {
 			ErrInvalidCapability,
 		)
 	}
-	if err := uniqueCapabilities(
-		"execution_modes",
-		c.ExecutionModes,
-	); err != nil {
-		return err
+	if hasDuplicates(c.ExecutionModes) {
+		return protocolError("execution_modes", ReasonDuplicate, ErrInvalidCapability)
 	}
-	if err := uniqueCapabilities(
-		"container_runtimes",
-		c.ContainerRuntimes,
-	); err != nil {
-		return err
+	if hasDuplicates(c.ContainerRuntimes) {
+		return protocolError("container_runtimes", ReasonDuplicate, ErrInvalidCapability)
 	}
-	if err := uniqueCapabilities(
-		"container_interpreters",
-		c.ContainerInterpreters,
-	); err != nil {
-		return err
+	if hasDuplicates(c.ContainerInterpreters) {
+		return protocolError("container_interpreters", ReasonDuplicate, ErrInvalidCapability)
 	}
 	hasHost := slices.Contains(c.ExecutionModes, ExecutionHost)
 	hasContainer := slices.Contains(c.ExecutionModes, ExecutionContainer)
@@ -121,13 +112,13 @@ func (c ExecutionCapabilities) validate(host []Interpreter) error {
 	return nil
 }
 
-func uniqueCapabilities[T comparable](field string, values []T) error {
+func hasDuplicates[T comparable](values []T) bool {
 	seen := make(map[T]bool, len(values))
 	for _, value := range values {
 		if seen[value] {
-			return protocolError(field, ReasonDuplicate, ErrInvalidCapability)
+			return true
 		}
 		seen[value] = true
 	}
-	return nil
+	return false
 }

@@ -58,9 +58,7 @@ func Seal(
 		return nil, fmt.Errorf("derive envelope key: %w", err)
 	}
 	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("generate payload key: %w", err)
-	}
+	_, _ = rand.Read(key)
 	wrappedNonce, wrappedKey, err := seal(
 		keyEncryptionKey(shared),
 		aad(deploymentID),
@@ -73,7 +71,7 @@ func Seal(
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(envelope{
+	return json.Marshal(envelope{
 		Version: version,
 		EphemeralPublic: base64.RawStdEncoding.EncodeToString(
 			ephemeral.PublicKey().Bytes(),
@@ -83,10 +81,6 @@ func Seal(
 		PayloadNonce:    base64.RawStdEncoding.EncodeToString(payloadNonce),
 		Ciphertext:      base64.RawStdEncoding.EncodeToString(ciphertext),
 	})
-	if err != nil {
-		return nil, fmt.Errorf("encode envelope: %w", err)
-	}
-	return encoded, nil
 }
 
 // Open decrypts an envelope using the agent identity private key.
@@ -178,6 +172,9 @@ func x25519PrivateKey(identity agenttls.Identity) (*ecdh.PrivateKey, error) {
 	if !ok {
 		return nil, errors.New("agent identity is not Ed25519")
 	}
+	if len(private) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid agent identity")
+	}
 	digest := sha512.Sum512(private.Seed())
 	digest[0] &= 248
 	digest[31] &= 63
@@ -229,9 +226,7 @@ func seal(
 		return nil, nil, fmt.Errorf("create deployment cipher: %w", err)
 	}
 	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, nil, fmt.Errorf("generate deployment nonce: %w", err)
-	}
+	_, _ = rand.Read(nonce)
 	return nonce, aead.Seal(nil, nonce, plaintext, additionalData), nil
 }
 

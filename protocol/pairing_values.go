@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
+	"strings"
 )
 
 const PairingCodeEntropyBytes = 32
@@ -146,8 +147,7 @@ type PullEndpoint struct {
 func ParsePullEndpoint(raw string) (PullEndpoint, error) {
 	parsed, err := url.ParseRequestURI(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" ||
-		parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" ||
-		parsed.Fragment != "" {
+		parsed.Hostname() == "" || parsed.User != nil || strings.ContainsAny(raw, "?#") {
 		return PullEndpoint{}, protocolError(
 			"pull_endpoint",
 			ReasonInvalid,

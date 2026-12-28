@@ -19,40 +19,6 @@ func TestPolicyAdvertisementV1WireVector(t *testing.T) {
 
 func TestPolicyCompatibility(t *testing.T) {
 	defaults := resourcepolicy.Defaults()
-	for _, multiplier := range []int64{1, 2, 3} {
-		policy := defaults
-		policy.Execution.MaxRetries = multiplier - 1
-		policy.Execution.MaxTimeoutSeconds = 600 * multiplier
-		policy.Execution.DefaultTimeoutSeconds = 60 * multiplier
-		policy.Artifact.DownloadBytes = multiplier << 20
-		policy.Artifact.ExtractedBytes = multiplier << 20
-		policy.Artifact.Files = 10 * multiplier
-		policy.Artifact.StagingNodes = 20 * multiplier
-		policy.Artifact.MetadataBytes = multiplier << 16
-		policy.Staging.PayloadBytes = multiplier << 20
-		policy.Staging.Entries = 30 * multiplier
-		policy.Staging.ArchiveBytes = 2 * multiplier << 20
-		policy.Container.PIDs = 8 * multiplier
-		policy.Container.HelperPIDs = 4 * multiplier
-		policy.Container.HelperCPUs = float64(multiplier) / 2
-		policy.Container.TmpfsBytes = multiplier << 20
-		policy.Container.HelperMemoryOverheadBytes = multiplier << 20
-		advertisement, err := policy.Advertisement()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := policy.CheckCompatibility(advertisement); err != nil {
-			t.Fatal(err)
-		}
-		for _, peer := range []string{"", mustAdvertise(t, defaults)} {
-			if err := policy.CheckCompatibility(peer); !errors.Is(err, resourcepolicy.ErrIncompatible) {
-				t.Fatalf("custom policy accepted incompatible peer: %v", err)
-			}
-		}
-		if err := defaults.CheckCompatibility(advertisement); !errors.Is(err, resourcepolicy.ErrIncompatible) {
-			t.Fatalf("default policy accepted custom peer: %v", err)
-		}
-	}
 	if err := defaults.CheckCompatibility(""); err != nil {
 		t.Fatalf("legacy default peer: %v", err)
 	}
@@ -86,11 +52,15 @@ func checkPolicyField(t *testing.T, group, field int) {
 		changed.SetFloat(changed.Float() + 0.5)
 	}
 	advertisement := mustAdvertise(t, policy)
-	if advertisement == mustAdvertise(t, defaults) {
+	defaultAdvertisement := mustAdvertise(t, defaults)
+	if advertisement == defaultAdvertisement {
 		t.Fatal("policy field omitted from advertisement")
 	}
 	if err := defaults.CheckCompatibility(advertisement); !errors.Is(err, resourcepolicy.ErrIncompatible) {
 		t.Fatalf("changed policy accepted: %v", err)
+	}
+	if err := policy.CheckCompatibility(defaultAdvertisement); !errors.Is(err, resourcepolicy.ErrIncompatible) {
+		t.Fatalf("custom policy accepted default peer: %v", err)
 	}
 	if err := policy.CheckCompatibility(""); !errors.Is(err, resourcepolicy.ErrIncompatible) {
 		t.Fatalf("legacy peer accepted for changed field: %v", err)

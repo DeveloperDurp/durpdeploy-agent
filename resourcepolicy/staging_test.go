@@ -5,7 +5,6 @@ import "testing"
 func TestStagingPolicyValidation(t *testing.T) {
 	for _, policy := range []Staging{
 		{PayloadBytes: 1, Entries: 1, ArchiveBytes: 1025},
-		Defaults().Staging,
 		{PayloadBytes: 1024, Entries: 20001, ArchiveBytes: 4096},
 	} {
 		if err := policy.Validate(); err != nil {

@@ -19,10 +19,6 @@ func TestPairingSession_Pair_binds_mutual_pins_when_confirmation_matches(
 	code := testPairingCode(t, 1)
 	agentPin := testPin(t, "a")
 	serverPin := testPin(t, "b")
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
 	session, err := NewPairingSession(PairingOffer{
 		Code:      code,
 		AgentPin:  agentPin,
@@ -32,13 +28,15 @@ func TestPairingSession_Pair_binds_mutual_pins_when_confirmation_matches(
 		t.Fatalf("NewPairingSession(): %v", err)
 	}
 
-	// When
-	paired, err := session.Pair(now, PairingConfirmation{
+	confirmation := PairingConfirmation{
 		Code:          code,
 		ObservedAgent: agentPin,
 		ServerPin:     serverPin,
-		PullEndpoint:  endpoint,
-	})
+		PullEndpoint:  testPullEndpoint(t, "https://server.example.test/agent/v1"),
+	}
+
+	// When
+	paired, err := session.Pair(now, confirmation)
 
 	// Then
 	if err != nil {
@@ -51,6 +49,9 @@ func TestPairingSession_Pair_binds_mutual_pins_when_confirmation_matches(
 	if !ok || trust.Agent != agentPin || trust.Server != serverPin {
 		t.Fatalf("Trust() = %#v, %t; want mutual pins", trust, ok)
 	}
+	if _, err := paired.Pair(now, confirmation); !errors.Is(err, ErrPairingCodeUsed) {
+		t.Fatalf("second Pair() error = %v, want %v", err, ErrPairingCodeUsed)
+	}
 }
 
 func TestPairingSession_Pair_rejects_wrong_agent_fingerprint(t *testing.T) {
@@ -62,17 +63,13 @@ func TestPairingSession_Pair_rejects_wrong_agent_fingerprint(t *testing.T) {
 		AgentPin:  testPin(t, "a"),
 		ExpiresAt: now.Add(time.Minute),
 	})
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
 
 	// When
-	_, err = session.Pair(now, PairingConfirmation{
+	_, err := session.Pair(now, PairingConfirmation{
 		Code:          code,
 		ObservedAgent: testPin(t, "c"),
 		ServerPin:     testPin(t, "b"),
-		PullEndpoint:  endpoint,
+		PullEndpoint:  testPullEndpoint(t, "https://server.example.test/agent/v1"),
 	})
 
 	// Then
@@ -90,17 +87,13 @@ func TestPairingSession_Pair_rejects_expired_code(t *testing.T) {
 		AgentPin:  testPin(t, "a"),
 		ExpiresAt: now,
 	})
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
 
 	// When
 	expired, err := session.Pair(now, PairingConfirmation{
 		Code:          code,
 		ObservedAgent: testPin(t, "a"),
 		ServerPin:     testPin(t, "b"),
-		PullEndpoint:  endpoint,
+		PullEndpoint:  testPullEndpoint(t, "https://server.example.test/agent/v1"),
 	})
 
 	// Then
@@ -112,43 +105,6 @@ func TestPairingSession_Pair_rejects_expired_code(t *testing.T) {
 	}
 }
 
-func TestPairingSession_Pair_rejects_reused_code(t *testing.T) {
-	// Given
-	now := time.Date(2026, time.August, 20, 12, 0, 0, 0, time.UTC)
-	code := testPairingCode(t, 1)
-	session := testPairingSession(t, PairingOffer{
-		Code:      code,
-		AgentPin:  testPin(t, "a"),
-		ExpiresAt: now.Add(time.Minute),
-	})
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
-	paired, err := session.Pair(now, PairingConfirmation{
-		Code:          code,
-		ObservedAgent: testPin(t, "a"),
-		ServerPin:     testPin(t, "b"),
-		PullEndpoint:  endpoint,
-	})
-	if err != nil {
-		t.Fatalf("first Pair(): %v", err)
-	}
-
-	// When
-	_, err = paired.Pair(now, PairingConfirmation{
-		Code:          code,
-		ObservedAgent: testPin(t, "a"),
-		ServerPin:     testPin(t, "b"),
-		PullEndpoint:  endpoint,
-	})
-
-	// Then
-	if !errors.Is(err, ErrPairingCodeUsed) {
-		t.Fatalf("second Pair() error = %v, want %v", err, ErrPairingCodeUsed)
-	}
-}
-
 func TestPairingSession_PairAndCommit_keepsCodePending_when_persistenceFails(
 	t *testing.T,
 ) {
@@ -156,10 +112,6 @@ func TestPairingSession_PairAndCommit_keepsCodePending_when_persistenceFails(
 	now := time.Date(2026, time.August, 20, 12, 0, 0, 0, time.UTC)
 	code := testPairingCode(t, 1)
 	agentPin := testPin(t, "a")
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
 	session := testPairingSession(t, PairingOffer{
 		Code: code, AgentPin: agentPin, ExpiresAt: now.Add(time.Minute),
 	})
@@ -167,12 +119,12 @@ func TestPairingSession_PairAndCommit_keepsCodePending_when_persistenceFails(
 		Code:          code,
 		ObservedAgent: agentPin,
 		ServerPin:     testPin(t, "b"),
-		PullEndpoint:  endpoint,
+		PullEndpoint:  testPullEndpoint(t, "https://server.example.test/agent/v1"),
 	}
 	persistErr := errors.New("state disk is unavailable")
 
 	// When
-	_, err = session.PairAndCommit(now, confirmation, func() error {
+	_, err := session.PairAndCommit(now, confirmation, func() error {
 		return persistErr
 	})
 

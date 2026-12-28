@@ -72,10 +72,8 @@ func Complete(
 		if result == ResultCleanupUnconfirmed {
 			return Transition(state, DispatchCleanupUnconfirmed)
 		}
-		return "", protocolError("result", ReasonInvalid, ErrInvalidTransition)
-	default:
-		return "", protocolError("result", ReasonInvalid, ErrInvalidTransition)
 	}
+	return "", protocolError("result", ReasonInvalid, ErrInvalidTransition)
 }
 
 // Reclaim returns a pre-start claim to the waiting queue. Started work is

@@ -13,16 +13,12 @@ func TestPairingSession_PairAndCommit_isIdempotent_whenConfirmationRepeats(
 	now := time.Date(2026, time.August, 20, 12, 0, 0, 0, time.UTC)
 	code := testPairingCode(t, 1)
 	agentPin := testPin(t, "a")
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
 	session := testPairingSession(t, PairingOffer{
 		Code: code, AgentPin: agentPin, ExpiresAt: now.Add(time.Minute),
 	})
 	confirmation := PairingConfirmation{
 		Code: code, ObservedAgent: agentPin, ServerPin: testPin(t, "b"),
-		PullEndpoint: endpoint,
+		PullEndpoint: testPullEndpoint(t, "https://server.example.test/agent/v1"),
 	}
 	commits := 0
 	if _, err := session.PairAndCommit(now, confirmation, func() error {
@@ -33,7 +29,7 @@ func TestPairingSession_PairAndCommit_isIdempotent_whenConfirmationRepeats(
 	}
 
 	// When
-	_, err = session.PairAndCommit(now, confirmation, func() error {
+	_, err := session.PairAndCommit(now, confirmation, func() error {
 		commits++
 		return nil
 	})
@@ -54,16 +50,12 @@ func TestPairingSession_ExpirePreventsQueuedCommit(t *testing.T) {
 	now := time.Date(2026, time.August, 20, 12, 0, 0, 0, time.UTC)
 	code := testPairingCode(t, 1)
 	agentPin := testPin(t, "a")
-	endpoint, err := ParsePullEndpoint("https://server.example.test/agent/v1")
-	if err != nil {
-		t.Fatalf("ParsePullEndpoint(): %v", err)
-	}
 	session := testPairingSession(t, PairingOffer{
 		Code: code, AgentPin: agentPin, ExpiresAt: now.Add(time.Minute),
 	})
 	confirmation := PairingConfirmation{
 		Code: code, ObservedAgent: agentPin, ServerPin: testPin(t, "b"),
-		PullEndpoint: endpoint,
+		PullEndpoint: testPullEndpoint(t, "https://server.example.test/agent/v1"),
 	}
 
 	// When
@@ -71,7 +63,7 @@ func TestPairingSession_ExpirePreventsQueuedCommit(t *testing.T) {
 		t.Fatal("Expire() = false, want true")
 	}
 	committed := false
-	_, err = session.PairAndCommit(now, confirmation, func() error {
+	_, err := session.PairAndCommit(now, confirmation, func() error {
 		committed = true
 		return nil
 	})
