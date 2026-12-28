@@ -81,25 +81,26 @@ func TestArtifactConfiguredNetworkTimeouts(t *testing.T) {
 			legacy := testClient(t, server.URL, identity.Fingerprint.String())
 			for _, seconds := range []int64{1, 5} {
 				t.Run(strconv.FormatInt(seconds, 10), func(t *testing.T) {
-					checkArtifactNetworkBudget(t, legacy, seconds, fixture)
+					checkArtifactNetworkBudget(t, legacy, phase, seconds, fixture)
 				})
 			}
 		})
 	}
 }
 
-func checkArtifactNetworkBudget(t *testing.T, legacy *Client, seconds int64, fixture artifactResponseFixture) {
+func checkArtifactNetworkBudget(t *testing.T, legacy *Client, phase string, seconds int64, fixture artifactResponseFixture) {
 	t.Helper()
 	policy := resourcepolicy.Defaults()
-	policy.Artifact.HeaderTimeoutSeconds = seconds
-	policy.Artifact.TLSTimeoutSeconds = seconds
+	if phase == "tls" {
+		policy.Artifact.TLSTimeoutSeconds = seconds
+	} else {
+		policy.Artifact.HeaderTimeoutSeconds = seconds
+	}
 	client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "test", executor.StartupSettings{}, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	policy.Artifact.HeaderTimeoutSeconds = 1
-	policy.Artifact.TLSTimeoutSeconds = 1
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_ARTIFACT_TLS_TIMEOUT_SECONDS", "1")
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_ARTIFACT_HEADER_TIMEOUT_SECONDS", "1")
 	var waits int

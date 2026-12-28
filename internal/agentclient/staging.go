@@ -28,15 +28,12 @@ func (client *Client) Staging(
 	if upload != nil {
 		path = "upload"
 	}
-	endpoint := client.serverURL + "/agent/v1/deployments/" + strconv.FormatInt(
+	endpoint := client.requestOrigin() + "/agent/v1/deployments/" + strconv.FormatInt(
 		int64(claim.DeploymentID),
 		10,
 	) + "/staging/" + path
 	transport := *client.http
 	transport.Timeout = 0
-	transport.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
 	transport.Transport = stagingTransport{
 		source: client.http.Transport, idleTimeout: time.Duration(policy.Transfer.IdleTimeoutSeconds) * time.Second,
 	}

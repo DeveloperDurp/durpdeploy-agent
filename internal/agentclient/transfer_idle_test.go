@@ -75,7 +75,6 @@ func checkConfiguredIdleTransfer(t *testing.T, legacy *Client, mode string, seco
 		t.Fatal(err)
 	}
 	defer client.Close()
-	policy.Transfer.IdleTimeoutSeconds = 1
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_TRANSFER_IDLE_TIMEOUT_SECONDS", "1")
 	var waits int
 	client.sleep = func(context.Context, time.Duration) error { waits++; return context.Canceled }

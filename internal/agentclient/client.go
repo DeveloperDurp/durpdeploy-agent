@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -24,21 +26,20 @@ const (
 	maxBackoff     = 5 * time.Minute
 )
 
+// Omit the root slash and empty fragment only when building requests.
+// Ownership and sealed reports use the exact paired URL.
+func (client *Client) requestOrigin() string {
+	return strings.TrimRight(client.serverURL, "/#")
+}
+
 func (client *Client) send(
 	ctx context.Context,
 	path string,
 	payload any,
 	expected int,
-	authorization string,
 	response any,
 ) error {
-	status, err := client.sendStatus(
-		ctx,
-		path,
-		payload,
-		authorization,
-		response,
-	)
+	status, err := client.sendStatus(ctx, path, payload, response)
 	if err != nil {
 		return err
 	}
@@ -52,7 +53,6 @@ func (client *Client) sendStatus(
 	ctx context.Context,
 	path string,
 	payload any,
-	authorization string,
 	output any,
 ) (int, error) {
 	body, err := json.Marshal(payload)
@@ -68,7 +68,7 @@ func (client *Client) sendStatus(
 		request, err := http.NewRequestWithContext(
 			ctx,
 			http.MethodPost,
-			client.serverURL+path,
+			client.requestOrigin()+path,
 			bytes.NewReader(body),
 		)
 		if err != nil {
@@ -77,9 +77,6 @@ func (client *Client) sendStatus(
 		request.Header.Set("Content-Type", "application/json")
 		if err := client.setPollCapabilities(path, request); err != nil {
 			return 0, err
-		}
-		if authorization != "" {
-			request.Header.Set("Authorization", authorization)
 		}
 		response, err := client.http.Do(request)
 		if err != nil {
@@ -168,9 +165,6 @@ func (client *Client) wait(
 }
 
 func randomInt(limit int64) (int64, error) {
-	if limit < 1 {
-		return 0, nil
-	}
 	value, err := rand.Int(rand.Reader, big.NewInt(limit))
 	if err != nil {
 		return 0, err
@@ -190,12 +184,11 @@ func sleep(ctx context.Context, delay time.Duration) error {
 }
 
 func parseRetryAfter(raw string, now time.Time) time.Duration {
-	if seconds, err := strconv.ParseInt(
-		raw,
-		10,
-		64,
-	); err == nil &&
-		seconds > 0 {
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if seconds > math.MaxInt64/int64(time.Second) && (err == nil || strings.Trim(raw, "0123456789") == "") {
+		return math.MaxInt64
+	}
+	if err == nil && seconds > 0 {
 		return time.Duration(seconds) * time.Second
 	}
 	when, err := http.ParseTime(raw)

@@ -2,24 +2,19 @@ package agentclient
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/DeveloperDurp/durpdeploy-agent/artifact"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
 func TestArtifactRetriesInterruptedBody(t *testing.T) {
 	// Given an authenticated response interrupted after its first bytes.
 	data := []byte("pinned package")
-	pin := artifact.Pin{SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))}
+	pin := testArtifactPin(data)
 	var calls atomic.Int32
 	identity := testIdentity(t)
 	server := newTLSServer(t, identity, func(w http.ResponseWriter, r *http.Request) {
@@ -38,10 +33,7 @@ func TestArtifactRetriesInterruptedBody(t *testing.T) {
 	waits := 0
 	client.sleep = func(context.Context, time.Duration) error {
 		waits++
-		entries, err := os.ReadDir(filepath.Join(client.StateDir(), "staging"))
-		if err != nil || len(entries) != 0 {
-			t.Fatalf("partial download retained before retry: %v %v", entries, err)
-		}
+		assertTransferStagingEmpty(t, client)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

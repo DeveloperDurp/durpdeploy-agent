@@ -2,6 +2,7 @@ package agentclient
 
 import (
 	"context"
+	"slices"
 
 	"github.com/DeveloperDurp/durpdeploy-agent/executor"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
@@ -51,7 +52,7 @@ func (client *Client) SupportsStep(step executor.Step) bool {
 		_, err := agentproto.ParseInterpreter(string(step.Interpreter))
 		return err == nil
 	}
-	return client.SupportsInterpreter(step.Interpreter)
+	return slices.Contains(client.interpreters, step.Interpreter)
 }
 
 func (client *Client) ValidateExecutionReady(ctx context.Context) error {

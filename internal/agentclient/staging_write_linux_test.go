@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeveloperDurp/durpdeploy-agent/artifact"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
@@ -80,10 +79,7 @@ func TestTransfersDoNotRetryLocalWriteFailure(t *testing.T) {
 	var err error
 	claim := agentproto.PollResponse{DeploymentID: 42}
 	if os.Getenv(probe) == "artifact" {
-		file, err = client.Artifact(t.Context(), claim, artifact.Pin{
-			SHA256: fmt.Sprintf("%x", sha256.Sum256(archive)),
-			Size:   int64(len(archive)),
-		})
+		file, err = client.Artifact(t.Context(), claim, testArtifactPin(archive))
 	} else {
 		file, err = client.Staging(t.Context(), claim, nil)
 	}

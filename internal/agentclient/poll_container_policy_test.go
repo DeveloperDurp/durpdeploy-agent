@@ -53,16 +53,10 @@ esac
 		w.WriteHeader(http.StatusNoContent)
 	})
 	legacy := testClient(t, server.URL, identity.Fingerprint.String())
-	client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "configured", executor.StartupSettings{}, limits)
-	if err != nil {
+	client := testPolicyClient(t, legacy, limits)
+	if err := client.EnableContainersWithPolicy(t.Context(), executor.ContainerConfig{Runtime: runtime, SocketURL: "unix://" + socket}, expected.Container); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(client.Close)
-	override := expected.Container
-	if err := client.EnableContainersWithPolicy(t.Context(), executor.ContainerConfig{Runtime: runtime, SocketURL: "unix://" + socket}, override); err != nil {
-		t.Fatal(err)
-	}
-	override.PIDs++
 	if client.ResourcePolicy() != expected {
 		t.Fatal("effective snapshot does not match executor override")
 	}

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,7 +84,7 @@ func TestStagingTransfersRetryAndKeepArchivesPrivate(t *testing.T) {
 			}
 		},
 	)
-	client := testClient(t, server.URL, identity.Fingerprint.String())
+	client := testClient(t, server.URL+"/", identity.Fingerprint.String())
 	client.now = func() time.Time { return now }
 	var delays []time.Duration
 	client.sleep = func(_ context.Context, delay time.Duration) error {
@@ -94,20 +96,7 @@ func TestStagingTransfersRetryAndKeepArchivesPrivate(t *testing.T) {
 		ClaimToken:   "claim-secret",
 	}
 	file, err := client.Staging(t.Context(), claim, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := file.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, err := os.Stat(file.Name()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("downloaded archive remains on disk: %v", err)
-	}
-	if _, err := client.Staging(t.Context(), claim, file); err != nil {
-		t.Fatal(err)
-	}
+	assertStagingPolicyTransfer(t, client, claim, file, err)
 	if downloads != 2 || uploads != 2 {
 		t.Fatalf("downloads=%d uploads=%d", downloads, uploads)
 	}
@@ -188,10 +177,12 @@ func TestStagingRejectsInvalidDownloads(t *testing.T) {
 
 func TestStagingUploadRejectsInvalidSourcesAndServerFailure(t *testing.T) {
 	identity := testIdentity(t)
+	var requests atomic.Int32
 	server := newTLSServer(
 		t,
 		identity,
 		func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
 			w.WriteHeader(http.StatusConflict)
 		},
 	)
@@ -228,12 +219,27 @@ func TestStagingUploadRejectsInvalidSourcesAndServerFailure(t *testing.T) {
 				client.serverURL = "://"
 				defer func() { client.serverURL = server.URL }()
 			}
-			if _, err := client.Staging(
-				ctx,
-				agentproto.PollResponse{DeploymentID: 42},
-				file,
-			); err == nil {
-				t.Fatal("accepted invalid upload")
+			before := requests.Load()
+			result, err := client.Staging(ctx, agentproto.PollResponse{DeploymentID: 42}, file)
+			var status *StatusError
+			var invalidURL *url.Error
+			var expectedRequests int32
+			var validError bool
+			switch scenario {
+			case "conflict":
+				expectedRequests = 1
+				validError = errors.As(err, &status) && status.Status == http.StatusConflict
+			case "closed":
+				validError = errors.Is(err, os.ErrClosed)
+			case "oversized":
+				validError = errors.Is(err, staging.ErrInvalid)
+			case "cancelled":
+				validError = errors.Is(err, context.Canceled)
+			case "invalid-url":
+				validError = errors.As(err, &invalidURL)
+			}
+			if sent := requests.Load() - before; result != nil || !validError || sent != expectedRequests {
+				t.Fatalf("upload: file=%v err=%v requests=%d", result, err, sent)
 			}
 		})
 	}

@@ -62,6 +62,9 @@ func NewPaired(
 	}
 	client.http = &http.Client{
 		Timeout: requestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 		Transport: &http.Transport{
 			TLSClientConfig:     tlsConfig,
 			ForceAttemptHTTP2:   true,

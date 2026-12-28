@@ -48,7 +48,6 @@ func (client *Client) Poll(
 		ctx,
 		agentproto.PollPath,
 		request,
-		"",
 		&response,
 	)
 	if err != nil {
@@ -96,7 +95,6 @@ func (client *Client) Heartbeat(
 		deploymentPath(agentproto.HeartbeatPath, id),
 		request,
 		http.StatusOK,
-		"",
 		&response,
 	); err != nil {
 		return agentproto.HeartbeatResponse{}, err
@@ -143,24 +141,6 @@ func (client *Client) Result(
 	return client.lifecycle(ctx, agentproto.ResultPath, id, request)
 }
 
-func (client *Client) Cancelled(
-	ctx context.Context,
-	id agentproto.DeploymentID,
-	token agentproto.ClaimToken,
-) error {
-	return client.lifecycle(
-		ctx,
-		agentproto.CancelledPath,
-		id,
-		agentproto.CancelledRequest{
-			ProtocolEnvelope: agentproto.ProtocolEnvelope{
-				Protocol: client.protocol,
-			},
-			ClaimToken: token,
-		},
-	)
-}
-
 func (client *Client) lifecycle(
 	ctx context.Context,
 	path string,
@@ -175,7 +155,6 @@ func (client *Client) lifecycle(
 		deploymentPath(path, id),
 		request,
 		http.StatusNoContent,
-		"",
 		nil,
 	)
 }

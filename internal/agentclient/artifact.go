@@ -35,13 +35,10 @@ func (client *Client) Artifact(
 	if err != nil {
 		return nil, err
 	}
-	endpoint := client.serverURL + "/agent/v1/deployments/" +
+	endpoint := client.requestOrigin() + "/agent/v1/deployments/" +
 		strconv.FormatInt(int64(claim.DeploymentID), 10) + "/artifact"
 	transport := *client.http
 	transport.Timeout = 0
-	transport.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
 	source := client.artifactTransport()
 	defer source.CloseIdleConnections()
 	transport.Transport = source

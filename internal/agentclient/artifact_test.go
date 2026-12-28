@@ -1,14 +1,11 @@
 package agentclient
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,14 +36,14 @@ func checkArtifactResponse(t *testing.T, scenario string) {
 	data := []byte("pinned package")
 	response := artifactResponseFixture{
 		scenario: scenario, data: data,
-		pin: artifact.Pin{SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))},
+		pin: testArtifactPin(data),
 	}
 	if scenario == "uppercase-pin" {
 		response.pin.SHA256 = strings.ToUpper(response.pin.SHA256)
 	}
 	identity := testIdentity(t)
 	server := newTLSServer(t, identity, artifactResponseHandler(t, response))
-	client := testClient(t, server.URL, identity.Fingerprint.String())
+	client := testClient(t, server.URL+"/", identity.Fingerprint.String())
 	file, err := client.Artifact(t.Context(), agentproto.PollResponse{
 		DeploymentID: 42, ClaimToken: "claim",
 	}, response.pin)
@@ -58,10 +55,7 @@ func checkArtifactResponse(t *testing.T, scenario string) {
 	if result.err == nil || result.file != nil {
 		t.Fatalf("accepted invalid response: file=%v error=%v", result.file, result.err)
 	}
-	entries, err := os.ReadDir(filepath.Join(client.StateDir(), "staging"))
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("failed download retained files: %v %v", entries, err)
-	}
+	assertTransferStagingEmpty(t, client)
 }
 
 func artifactResponseHandler(t *testing.T, fixture artifactResponseFixture) http.HandlerFunc {

@@ -1,7 +1,6 @@
 package agentclient
 
 import (
-	"context"
 	"fmt"
 
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
@@ -21,19 +20,6 @@ func (client *Client) SealCleanupReport(
 			Error:      "Container cleanup could not be confirmed. Restore runtime access; the agent will reconcile its owned attempts and report this result before polling.",
 		},
 	})
-}
-
-// ReportCleanup replays a sealed terminal report only to its original pairing.
-func (client *Client) ReportCleanup(
-	ctx context.Context,
-	id agentproto.DeploymentID,
-	sealed []byte,
-) error {
-	result, err := client.DecodeCleanupReport(id, sealed)
-	if err != nil {
-		return err
-	}
-	return client.lifecycle(ctx, agentproto.ResultPath, id, result)
 }
 
 // DecodeCleanupReport authenticates recovery state, including acknowledged reports.

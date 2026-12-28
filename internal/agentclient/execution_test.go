@@ -146,7 +146,6 @@ esac
 			) {
 				t.Fatal("accepted missing image")
 			}
-			client.Close()
 		})
 	}
 }

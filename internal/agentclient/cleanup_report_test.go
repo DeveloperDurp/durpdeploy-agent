@@ -38,19 +38,22 @@ func TestClient_cleanup_report_survives_restart_and_outage(t *testing.T) {
 		},
 	)
 	client := testClient(t, server.URL, identity.Fingerprint.String())
+	client.protocol = agentproto.AgentV3
 	sealed, err := client.SealCleanupReport(
 		agentproto.PollResponse{DeploymentID: 42, ClaimToken: "claim-secret"},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.sleep = func(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
+	report, err := client.DecodeCleanupReport(42, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.sleep = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
 	// When
-	err = client.ReportCleanup(ctx, 42, sealed)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("outage: %v", err)
+	err = client.Result(t.Context(), 42, report)
+	if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+		t.Fatalf("outage: %v, calls=%d", err, calls)
 	}
 	// Restore same durable identity/server; a recreated client can replay the ciphertext.
 	restarted, err := NewPaired(client.StateDir(), "test")
@@ -58,27 +61,22 @@ func TestClient_cleanup_report_survives_restart_and_outage(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	err = restarted.ReportCleanup(t.Context(), 42, sealed)
+	restarted.protocol = agentproto.AgentV3
+	report, err = restarted.DecodeCleanupReport(42, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = restarted.Result(t.Context(), 42, report)
 	// Then
 	if err != nil || calls != 2 ||
 		strings.Contains(string(sealed), "claim-secret") {
 		t.Fatalf("report replay: %v, calls=%d", err, calls)
 	}
 	restarted.serverURL = "https://other-server.test"
-	if err := restarted.ReportCleanup(
-		t.Context(),
-		42,
-		sealed,
-	); err == nil ||
-		calls != 2 {
+	if _, err := restarted.DecodeCleanupReport(42, sealed); err == nil || calls != 2 {
 		t.Fatal("report replayed to another pairing")
 	}
-	if err := client.ReportCleanup(
-		t.Context(),
-		43,
-		sealed,
-	); err == nil ||
-		calls != 2 {
+	if _, err := client.DecodeCleanupReport(43, sealed); err == nil || calls != 2 {
 		t.Fatal("report replayed for another deployment")
 	}
 }

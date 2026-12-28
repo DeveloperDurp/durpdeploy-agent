@@ -78,9 +78,6 @@ func (client *Client) stagePins(raw []agentproto.CertificateFingerprint) error {
 	if len(client.pins) != 1 {
 		return fmt.Errorf("server pin rotation is already staged")
 	}
-	if pins[0] == client.pins[0] {
-		return nil
-	}
 	staged := []agenttls.Fingerprint{client.pins[0], pins[0]}
 	if err := client.persistPins(staged); err != nil {
 		return err

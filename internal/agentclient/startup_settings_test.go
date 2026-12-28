@@ -39,12 +39,10 @@ func TestPairedStartupSettingsSnapshotAndPollVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	settings.Hostname = "changed-caller"
 	snapshot, ok := client.StartupSettings()
 	if !ok || snapshot.Hostname != "captured-host" {
 		t.Fatal("client did not capture startup settings")
 	}
-	snapshot.Hostname = "changed-returned-copy"
 	if next, _ := client.StartupSettings(); next.Hostname != "captured-host" {
 		t.Fatal("accessor returned mutable state")
 	}

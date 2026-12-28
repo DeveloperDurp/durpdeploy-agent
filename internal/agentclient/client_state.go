@@ -36,19 +36,6 @@ type Client struct {
 	jitter func(int64) (int64, error)
 }
 
-// SupportsInterpreter reports whether the interpreter was discovered inside
-// the same execution boundary used by this client.
-func (client *Client) SupportsInterpreter(
-	interpreter executor.Interpreter,
-) bool {
-	for _, supported := range client.interpreters {
-		if interpreter == supported {
-			return true
-		}
-	}
-	return false
-}
-
 // Close releases idle outbound connections. It never starts a listener.
 func (client *Client) Close() {
 	client.http.CloseIdleConnections()

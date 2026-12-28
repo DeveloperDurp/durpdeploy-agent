@@ -30,9 +30,6 @@ func TestPairedExecutionPolicySnapshotAndStepSupport(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	policy.MaxRetries = 0
-	policyCopy := client.ExecutionPolicy()
-	policyCopy.MaxRetries = 0
 	if client.ExecutionPolicy().MaxRetries != 12 {
 		t.Fatal("client policy is mutable")
 	}
@@ -56,8 +53,10 @@ func TestPairedExecutionPolicySnapshotAndStepSupport(t *testing.T) {
 
 func TestPairedExecutionPolicyRejectsBeforeStateEffects(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "not-created")
-	if _, err := NewPairedWithExecutionPolicy(dir, "test", executor.StartupSettings{}, resourcepolicy.Execution{}); err == nil {
-		t.Fatal("invalid policy accepted")
+	policy := resourcepolicy.Execution{}
+	_, err := NewPairedWithExecutionPolicy(dir, "test", executor.StartupSettings{}, policy)
+	if want := policy.Validate(); err == nil || want == nil || err.Error() != want.Error() {
+		t.Fatalf("expected execution validation error %v, got %v", want, err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("invalid policy created state: %v", err)

@@ -4,9 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,7 +48,7 @@ func TestClient_polls_and_acknowledges_cancellation(t *testing.T) {
 			}
 		},
 	)
-	client := testClient(t, server.URL, serverIdentity.Fingerprint.String())
+	client := testClient(t, server.URL+"/", serverIdentity.Fingerprint.String())
 
 	// When
 	poll, err := client.Poll(context.Background())
@@ -81,16 +85,17 @@ func TestClient_retries_retryable_statuses_with_retry_after(t *testing.T) {
 		serverIdentity,
 		func(w http.ResponseWriter, r *http.Request) {
 			calls++
-			if calls == 1 {
+			switch calls {
+			case 1:
 				w.Header().Set("Retry-After", "2")
 				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			if calls == 2 {
+			case 2:
 				w.WriteHeader(http.StatusTooManyRequests)
-				return
+			case 3:
+				w.WriteHeader(http.StatusInternalServerError)
+			default:
+				w.WriteHeader(http.StatusNoContent)
 			}
-			w.WriteHeader(http.StatusNoContent)
 		},
 	)
 	client := testClient(t, server.URL, serverIdentity.Fingerprint.String())
@@ -102,37 +107,52 @@ func TestClient_retries_retryable_statuses_with_retry_after(t *testing.T) {
 	client.jitter = func(limit int64) (int64, error) { return limit - 1, nil }
 
 	// When
-	_, err := client.Poll(context.Background())
+	claim, err := client.Poll(context.Background())
 
 	// Then
-	if err != nil || calls != 3 || len(delays) != 2 ||
-		delays[0] != 2*time.Second {
+	if err != nil || claim != nil || calls != 4 || len(delays) != 3 ||
+		delays[0] != 2*time.Second || delays[1] != 2*time.Second-1 || delays[2] != 4*time.Second-1 {
 		t.Fatalf("err=%v calls=%d delays=%v", err, calls, delays)
 	}
 }
 
-func TestClient_rejects_unsupported_protocol_and_oversized_body(t *testing.T) {
-	// Given
-	serverIdentity := testIdentity(t)
-	server := newTLSServer(
-		t,
-		serverIdentity,
-		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == agentproto.PollPath {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write(make([]byte, agentproto.MaxRequestBytes+1))
-			}
-		},
-	)
-	client := testClient(t, server.URL, serverIdentity.Fingerprint.String())
+func TestPollReturnsUnsupportedProtocolStatus(t *testing.T) {
+	identity := testIdentity(t)
+	server := newTLSServer(t, identity, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := agentproto.DecodeRequest[agentproto.PollRequest](r.Body); !errors.Is(err, agentproto.ErrUnsupportedProtocol) {
+			t.Errorf("expected unsupported poll protocol, got %v", err)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	client := testClient(t, server.URL, identity.Fingerprint.String())
 	client.protocol = "agent/99"
+	claim, err := client.Poll(t.Context())
+	var status *StatusError
+	if claim != nil || !errors.As(err, &status) || status.Status != http.StatusBadRequest {
+		t.Fatalf("unsupported protocol: claim=%v err=%v", claim, err)
+	}
+}
 
-	// When
-	_, err := client.Poll(context.Background())
-
-	// Then
-	if err == nil {
-		t.Fatal("poll accepted an unsupported protocol or oversized response")
+func TestPollResponseLimit(t *testing.T) {
+	const claimJSON = `{"deployment_id":42,"payload":"ciphertext","claim_token":"claim"}`
+	exact := claimJSON + strings.Repeat(" ", agentproto.MaxRequestBytes-len(claimJSON))
+	for name, body := range map[string]string{"exact": exact, "oversized": exact + " ", "malformed": "\x00"} {
+		t.Run(name, func(t *testing.T) {
+			identity := testIdentity(t)
+			server := newTLSServer(t, identity, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, body)
+			})
+			client := testClient(t, server.URL, identity.Fingerprint.String())
+			claim, err := client.Poll(t.Context())
+			if name == "exact" {
+				if err != nil || claim == nil || claim.DeploymentID != 42 {
+					t.Fatalf("at limit: claim=%v err=%v", claim, err)
+				}
+			} else if err == nil || claim != nil {
+				t.Fatalf("accepted invalid response: claim=%v err=%v", claim, err)
+			}
+		})
 	}
 }
 
@@ -151,7 +171,7 @@ func TestClient_persists_staged_server_pin_from_heartbeat(t *testing.T) {
 				}})
 		},
 	)
-	client := testClient(t, server.URL, serverIdentity.Fingerprint.String())
+	client := testClient(t, server.URL+"/", serverIdentity.Fingerprint.String())
 
 	// When
 	_, err := client.Heartbeat(context.Background(), 42, "claim-secret")
@@ -162,7 +182,8 @@ func TestClient_persists_staged_server_pin_from_heartbeat(t *testing.T) {
 		t.Fatalf("heartbeat error=%v pins=%v", err, client.pins)
 	}
 	state, err := agentstate.NewStore(client.stateDir).Load()
-	if err != nil || len(state.ServerPins) != 2 ||
+	if err != nil || state.ServerURL != server.URL+"/" || client.serverURL != state.ServerURL ||
+		len(state.ServerPins) != 2 ||
 		state.ServerPins[1] != pendingIdentity.Fingerprint {
 		t.Fatalf("persisted pins error=%v pins=%v", err, state.ServerPins)
 	}
@@ -180,7 +201,7 @@ func TestClient_sends_every_lifecycle_mutation(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		},
 	)
-	client := testClient(t, server.URL, serverIdentity.Fingerprint.String())
+	client := testClient(t, server.URL+"/#", serverIdentity.Fingerprint.String())
 
 	// When
 	err := client.Start(context.Background(), 42, "claim-secret")
@@ -202,7 +223,10 @@ func TestClient_sends_every_lifecycle_mutation(t *testing.T) {
 		)
 	}
 	if err == nil {
-		err = client.Cancelled(context.Background(), 42, "claim-secret")
+		err = client.ReportTerminal(t.Context(), 42, agentproto.CancelledRequest{
+			ProtocolEnvelope: agentproto.ProtocolEnvelope{Protocol: agentproto.AgentV2},
+			ClaimToken:       "claim-secret",
+		})
 	}
 
 	// Then
@@ -214,6 +238,45 @@ func TestClient_sends_every_lifecycle_mutation(t *testing.T) {
 			t.Fatalf("request path = %q, want %q", got, want)
 		}
 	}
+}
+
+func TestPairedRequestsRefuseRedirects(t *testing.T) {
+	var forwarded atomic.Int32
+	target := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	other := httptest.NewServer(target)
+	defer other.Close()
+	identity := testIdentity(t)
+	server := newTLSServer(t, identity, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case agentproto.PollPath:
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		case "/agent/v1/deployments/42/logs":
+			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+		case "/agent/v1/deployments/42/start":
+			http.Redirect(w, r, other.URL, http.StatusPermanentRedirect)
+		case "/agent/v1/deployments/42/artifact":
+			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+		default:
+			target(w, r)
+		}
+	})
+	client := testClient(t, server.URL, identity.Fingerprint.String())
+	check := func(err error, want int) {
+		t.Helper()
+		var status *StatusError
+		if !errors.As(err, &status) || status.Status != want || forwarded.Load() != 0 {
+			t.Errorf("redirect %d: err=%v forwarded=%d", want, err, forwarded.Load())
+		}
+	}
+	_, err := client.Poll(t.Context())
+	check(err, http.StatusFound)
+	check(client.Logs(t.Context(), 42, agentproto.LogBatchRequest{ClaimToken: "claim"}), http.StatusTemporaryRedirect)
+	check(client.Start(t.Context(), 42, "claim"), http.StatusPermanentRedirect)
+	_, err = client.Artifact(t.Context(), agentproto.PollResponse{DeploymentID: 42, ClaimToken: "claim"}, testArtifactPin([]byte("data")))
+	check(err, http.StatusTemporaryRedirect)
 }
 
 func TestClient_decodesOnlyItsClaimedEnvelope(t *testing.T) {

@@ -1,7 +1,6 @@
 package agentclient
 
 import (
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,12 +8,7 @@ import (
 
 func TestPairedClientPreservesStagingBeforeRecovery(t *testing.T) {
 	identity := testIdentity(t)
-	server := newTLSServer(
-		t,
-		identity,
-		func(http.ResponseWriter, *http.Request) {},
-	)
-	client := testClient(t, server.URL, identity.Fingerprint.String())
+	client := testClient(t, "https://127.0.0.1", identity.Fingerprint.String())
 	directory := filepath.Join(client.StateDir(), "staging")
 	before, err := os.Stat(directory)
 	if err != nil {

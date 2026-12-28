@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeveloperDurp/durpdeploy-agent/executor"
 	"github.com/DeveloperDurp/durpdeploy-agent/internal/staging"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 	"github.com/DeveloperDurp/durpdeploy-agent/resourcepolicy"
@@ -53,14 +52,7 @@ func checkStagingTransferBudget(t *testing.T, scenario string) {
 	case "archive":
 		policy.Staging.ArchiveBytes--
 	}
-	client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "configured", executor.StartupSettings{}, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(client.Close)
-	policy.Staging.PayloadBytes = 1
-	policyCopy := client.ResourcePolicy()
-	policyCopy.Staging.Entries = 1
+	client := testPolicyClient(t, legacy, policy)
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_STAGING_PAYLOAD_BYTES", "1")
 	claim := agentproto.PollResponse{DeploymentID: 42, ClaimToken: "claim"}
 	file, err := client.Staging(t.Context(), claim, nil)
@@ -74,10 +66,7 @@ func checkStagingTransferBudget(t *testing.T, scenario string) {
 			t.Fatalf("exact download and upload requests=%d", requests.Load())
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(client.StateDir(), "staging"))
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("transfer retained named spools: %v %v", entries, err)
-	}
+	assertTransferStagingEmpty(t, client)
 }
 
 func stagingPolicyHandler(t *testing.T, archive *bytes.Buffer, requests *atomic.Int32) http.HandlerFunc {
@@ -140,11 +129,7 @@ func TestStagingUploadCapturedAndRaisedArchiveBudget(t *testing.T) {
 		if size < policy.Staging.PayloadBytes+1024 {
 			policy.Staging.PayloadBytes = 1
 		}
-		client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "configured", executor.StartupSettings{}, policy)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(client.Close)
+		client := testPolicyClient(t, legacy, policy)
 		probe := new(stagingAdmissionTransport)
 		client.http.Transport = probe
 		client.sleep = func(context.Context, time.Duration) error { return context.Canceled }
@@ -218,15 +203,11 @@ func checkStagingDownloadBound(t *testing.T, raised bool) {
 	if raised {
 		policy.Staging.ArchiveBytes = staging.MaxArchive + 1
 	}
-	client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "configured", executor.StartupSettings{}, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(client.Close)
+	client := testPolicyClient(t, legacy, policy)
 	probe := &stagingReadTransport{RoundTripper: client.http.Transport}
 	client.http.Transport = probe
 	client.sleep = func(context.Context, time.Duration) error { return context.Canceled }
-	_, err = client.Staging(t.Context(), agentproto.PollResponse{DeploymentID: 42}, nil)
+	_, err := client.Staging(t.Context(), agentproto.PollResponse{DeploymentID: 42}, nil)
 	if raised {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("raised header did not reach body handling: %v", err)

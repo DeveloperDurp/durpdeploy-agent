@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/DeveloperDurp/durpdeploy-agent/artifact"
-	"github.com/DeveloperDurp/durpdeploy-agent/executor"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 	"github.com/DeveloperDurp/durpdeploy-agent/resourcepolicy"
 )
@@ -77,14 +76,7 @@ func checkPollPolicyResponse(t *testing.T, policy resourcepolicy.Limits, values 
 		}
 	})
 	legacy := testClient(t, server.URL, identity.Fingerprint.String())
-	client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "configured", executor.StartupSettings{}, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(client.Close)
-	policy.Execution.MaxRetries++
-	snapshot := client.ResourcePolicy()
-	snapshot.Execution.MaxRetries++
+	client := testPolicyClient(t, legacy, policy)
 	t.Setenv("DURPDEPLOY_AGENT_LIMITS_EXECUTION_MAX_RETRIES", "2")
 	probe := &pollPolicyProbe{RoundTripper: client.http.Transport}
 	client.http.Transport = probe
@@ -145,11 +137,7 @@ func TestPollPolicyPreservesRetriesAndOtherRequests(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	legacy := testClient(t, server.URL, identity.Fingerprint.String())
-	client, err := NewPairedWithResourcePolicy(legacy.StateDir(), "configured", executor.StartupSettings{}, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(client.Close)
+	client := testPolicyClient(t, legacy, policy)
 	var delays []time.Duration
 	client.sleep = func(_ context.Context, delay time.Duration) error { delays = append(delays, delay); return nil }
 	client.jitter = func(int64) (int64, error) { return 0, nil }
