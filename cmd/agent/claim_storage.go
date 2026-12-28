@@ -14,6 +14,13 @@ import (
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
+func newClaimMarker(claim agentproto.PollResponse) claimMarker {
+	return claimMarker{
+		DeploymentID: int64(claim.DeploymentID),
+		TokenHash:    fmt.Sprintf("%x", sha256.Sum256([]byte(claim.ClaimToken))),
+	}
+}
+
 func persistTerminalResult(
 	client *agentclient.Client,
 	claim agentproto.PollResponse,
@@ -23,28 +30,20 @@ func persistTerminalResult(
 	if err != nil {
 		return err
 	}
-	digest := sha256.Sum256([]byte(claim.ClaimToken))
-	return writeClaimMarker(client, claimMarker{
-		DeploymentID: int64(
-			claim.DeploymentID,
-		),
-		TokenHash:      fmt.Sprintf("%x", digest),
-		TerminalReport: sealed,
-	})
+	marker := newClaimMarker(claim)
+	marker.TerminalReport = sealed
+	return writeClaimMarker(client, marker)
 }
 
 func persistClaim(
 	client *agentclient.Client,
 	claim agentproto.PollResponse,
 	phase claimPhase,
+	roots ...*stagingRootRecord,
 ) error {
 	// Legacy markers retain only a hash. Started container claims also retain an
 	// encrypted terminal report before any workload can begin.
-	digest := sha256.Sum256([]byte(claim.ClaimToken))
-	marker := claimMarker{
-		DeploymentID: int64(claim.DeploymentID),
-		TokenHash:    fmt.Sprintf("%x", digest),
-	}
+	marker := newClaimMarker(claim)
 	switch phase {
 	case claimLegacy:
 	case claimCleanupPending, claimCleanupAcknowledged:
@@ -56,44 +55,38 @@ func persistClaim(
 		marker.Runtime = client.ContainerExecutor().Runtime()
 		marker.SocketURL = client.ContainerExecutor().SocketURL()
 		marker.CleanupAcknowledged = phase == claimCleanupAcknowledged
+		marker.HostStagingCleanup = len(roots) != 0
+		marker.HostStagingRoots = roots
 	}
 	return writeClaimMarker(client, marker)
 }
 
-// allow: PARAMS_OK — the decoded steps determine this claim's recovery phase.
 func prepareContainerClaim(
 	ctx context.Context,
 	client *agentclient.Client,
 	claim agentproto.PollResponse,
-	steps []runner.Step,
 ) error {
-	for _, step := range steps {
-		if step.ExecutionMode != agentproto.ExecutionContainer {
-			continue
+	if err := persistClaim(client, claim, claimCleanupPending); err != nil {
+		// Start was acknowledged, but no workload has started. Retire any
+		// partially written recovery report before sending a normal failure.
+		clearErr := clearClaim(client)
+		result := agentproto.ResultFailed
+		if clearErr != nil {
+			result = agentproto.ResultCleanupUnconfirmed
 		}
-		if err := persistClaim(client, claim, claimCleanupPending); err != nil {
-			// Start was acknowledged, but no workload has started. Retire any
-			// partially written recovery report before sending a normal failure.
-			clearErr := clearClaim(client)
-			result := agentproto.ResultFailed
-			if clearErr != nil {
-				result = agentproto.ResultCleanupUnconfirmed
-			}
-			reportCtx, cancel := context.WithTimeout(
-				context.WithoutCancel(
-					ctx,
-				),
-				agentproto.CancelAcknowledgementTimeout,
-			)
-			defer cancel()
-			return errors.Join(err, clearErr, client.Result(reportCtx,
-				claim.DeploymentID, agentproto.ResultRequest{
-					ClaimToken: claim.ClaimToken,
-					State:      result,
-					Error:      "No workload was started. Claim recovery state could not be persisted; restore access to the agent state directory.",
-				}))
-		}
-		return nil
+		reportCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(
+				ctx,
+			),
+			agentproto.CancelAcknowledgementTimeout,
+		)
+		defer cancel()
+		return errors.Join(err, clearErr, client.Result(reportCtx,
+			claim.DeploymentID, agentproto.ResultRequest{
+				ClaimToken: claim.ClaimToken,
+				State:      result,
+				Error:      "No workload was started. Claim recovery state could not be persisted; restore access to the agent state directory.",
+			}))
 	}
 	return nil
 }
@@ -105,6 +98,32 @@ func writeClaimMarker(client *agentclient.Client, marker claimMarker) error {
 	}
 	path := filepath.Join(client.StateDir(), claimFileName)
 	return writePrivateFile(path, contents)
+}
+
+func resumeHostCleanup(client *agentclient.Client, marker *claimMarker) error {
+	if !marker.HostStagingCleanup {
+		return nil
+	}
+	for len(marker.HostStagingRoots) > 0 {
+		if err := purgeRecoveredStagingRoot(
+			marker.HostStagingRoots[0],
+		); err != nil {
+			return errors.Join(runner.ErrContainerCleanup, err)
+		}
+		marker.HostStagingRoots = marker.HostStagingRoots[1:]
+		if err := writeClaimMarker(client, *marker); err != nil {
+			return err
+		}
+	}
+	if err := client.ResetStaging(); err != nil {
+		return errors.Join(runner.ErrContainerCleanup, err)
+	}
+	marker.HostStagingCleanup = false
+	marker.HostStagingRoots = nil
+	if err := writeClaimMarker(client, *marker); err != nil {
+		return err
+	}
+	return nil
 }
 
 func resumeCleanupResult(
@@ -130,26 +149,8 @@ func resumeCleanupResult(
 				"pending claim contains conflicting recovery reports",
 			)
 		}
-		if marker.HostStagingCleanup {
-			for len(marker.HostStagingRoots) > 0 {
-				if err := purgeRecoveredStagingRoot(
-					marker.HostStagingRoots[0],
-				); err != nil {
-					return errors.Join(runner.ErrContainerCleanup, err)
-				}
-				marker.HostStagingRoots = marker.HostStagingRoots[1:]
-				if err := writeClaimMarker(client, marker); err != nil {
-					return err
-				}
-			}
-			if err := client.ResetStaging(); err != nil {
-				return errors.Join(runner.ErrContainerCleanup, err)
-			}
-			marker.HostStagingCleanup = false
-			marker.HostStagingRoots = nil
-			if err := writeClaimMarker(client, marker); err != nil {
-				return err
-			}
+		if err := resumeHostCleanup(client, &marker); err != nil {
+			return err
 		}
 		if !marker.TerminalAcknowledged {
 			if err := reportCompletedClaim(ctx, client, &marker); err != nil {
@@ -187,6 +188,9 @@ func resumeCleanupResult(
 		)
 	}
 	if err := client.ValidateExecutionReady(ctx); err != nil {
+		return err
+	}
+	if err := resumeHostCleanup(client, &marker); err != nil {
 		return err
 	}
 	if !marker.CleanupAcknowledged {

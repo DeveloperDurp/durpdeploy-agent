@@ -103,3 +103,38 @@ func waitHostWriter(t *testing.T, directory string) int {
 	t.Fatal("detached writer did not start")
 	return 0
 }
+
+func TestManagedScriptsSurviveUnconfirmedShutdownAndDirectoryReplacement(t *testing.T) {
+	scripts, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = scripts.Close() }()
+	executor := newExecutorForTest(t)
+	if err := executor.EnableHostSupervisorIn(scripts); err != nil {
+		t.Fatal(err)
+	}
+	supervisor := executor.hostSupervisor
+	executor.hostSupervisor = "/bin/true" // Exits without sending the shutdown confirmation.
+	job := NewJob(JobConfig{ScriptBody: "echo original"})
+	if err := executor.Execute(t.Context(), job, Callbacks{}); !errors.Is(err, ErrHostProcessCleanup) {
+		t.Fatalf("unconfirmed shutdown: %v", err)
+	}
+
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(scripts.Name(), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(scripts.Name(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	executor.hostSupervisor = supervisor
+	err = executor.Execute(t.Context(), NewJob(JobConfig{ScriptBody: "true"}), Callbacks{})
+	if !errors.Is(err, ErrHostProcessCleanup) || !errors.Is(err, ErrContainerCleanup) {
+		t.Fatalf("expected cleanup failure for substituted directory, got %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(moved, "script.sh"))
+	if err != nil || string(data) != "echo original" {
+		t.Fatalf("lost script needed for recovery: %q, %v", data, err)
+	}
+}

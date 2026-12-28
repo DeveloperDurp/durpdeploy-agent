@@ -67,6 +67,7 @@ type Executor struct {
 	killGroup         func(int)
 	container         *ContainerExecutor
 	hostSupervisor    string
+	hostScripts       *os.File
 	startupSettings   *StartupSettings
 	executionPolicy   resourcepolicy.Execution
 }
@@ -100,19 +101,14 @@ func (e *Executor) runAttempt(
 	defer cancel()
 	writer.cancel = cancel
 
-	tmpDir, err := os.MkdirTemp(
-		"",
-		fmt.Sprintf("durpdeploy-%d-*", job.deploymentID),
-	)
+	tmpDir, cleanup, err := e.scriptDirectory(job.deploymentID)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if cleanupErr := os.RemoveAll(tmpDir); cleanupErr != nil {
-			// A completed deployment must not be replayed because its private
-			// script directory could not be removed. Block recovery and polling.
+		if cleanupErr := cleanup(!errors.Is(err, ErrHostProcessCleanup)); cleanupErr != nil {
 			err = errors.Join(err, ErrHostProcessCleanup, ErrContainerCleanup,
-				fmt.Errorf("remove private script directory: %w", cleanupErr))
+				fmt.Errorf("remove private scripts: %w", cleanupErr))
 		}
 	}()
 
@@ -135,7 +131,7 @@ func (e *Executor) runAttempt(
 		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", key, value))
 	}
 	var supervision *hostCommand
-	if job.stageDirectory != "" {
+	if job.stageDirectory != "" || e.hostSupervisor != "" {
 		supervision, err = e.supervisedCommand(stepCtx, cmd)
 		if err != nil {
 			return err

@@ -42,7 +42,7 @@ func testHostSupervisorFailureRecovery(t *testing.T, root string) {
 		script+`kill -KILL "$PPID"; exit 0`,
 	)
 	client, _ := claimLifecycleClient(t, fixture)
-	client.Close()
+	defer client.Close()
 	fixture.payload.Release.Staging = true
 	fixture.payload.Release.Steps[0].ExecutionMode = ""
 	fixture.payload.Release.Steps[0].ContainerImage = ""
@@ -106,6 +106,24 @@ func testHostSupervisorFailureRecovery(t *testing.T, root string) {
 		filepath.Join(fixture.stateDir, claimFileName),
 	); err != nil {
 		t.Fatalf("lost the saved recovery claim: %v", err)
+	}
+	if root == "staging" {
+		// Model a late rename by a descendant before service-wide cleanup.
+		scripts, err := filepath.Glob(filepath.Join(fixture.stateDir, root, "scripts-*", "script*"))
+		if err != nil || len(scripts) != 1 {
+			t.Fatalf("lost unconfirmed scripts: %v %v", scripts, err)
+		}
+		original := filepath.Dir(scripts[0])
+		moved := filepath.Join(fixture.stateDir, "late-move")
+		if err := os.Rename(original, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := resumeCleanupResult(t.Context(), client); !errors.Is(err, executor.ErrContainerCleanup) {
+			t.Fatalf("retired a missing script directory: %v", err)
+		}
+		if err := os.Rename(moved, original); err != nil {
+			t.Fatal(err)
+		}
 	}
 	restartCtx, stop := context.WithCancel(t.Context())
 	defer stop()

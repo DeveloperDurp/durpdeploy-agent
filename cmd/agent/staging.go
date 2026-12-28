@@ -22,6 +22,7 @@ type jobStaging struct {
 	original          os.FileInfo
 	root              *os.File
 	workspace         *os.File
+	scripts           *os.File
 	recoveryRoots     []*stagingRootRecord
 	container         *runner.ContainerStage
 	input             *os.File
@@ -61,6 +62,28 @@ func newJobStaging(
 		stage.workspace, err = os.Open(stage.directory)
 	}
 	return stage, err
+}
+
+func (s *jobStaging) prepareScripts(client *agentclient.Client, executor *runner.Executor) error {
+	if s.root == nil {
+		root, err := os.Open(filepath.Join(client.StateDir(), "staging"))
+		if err != nil {
+			return err
+		}
+		s.root = root
+	}
+	dir, err := os.MkdirTemp(s.root.Name(), "scripts-")
+	if err != nil {
+		return err
+	}
+	s.scripts, err = os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := executor.EnableHostSupervisorIn(s.scripts); err != nil {
+		return err
+	}
+	return s.recordRoots(true)
 }
 
 func (s *jobStaging) configure(
@@ -145,8 +168,8 @@ func (s *jobStaging) close(
 			return errors.Join(result, runner.ErrContainerCleanup, err)
 		}
 	}
-	// Both handles retain owned files when a script moves either directory.
-	for _, root := range []*os.File{s.workspace, s.artifactWorkspace, s.root} {
+	// Open handles retain ownership when a script moves a directory.
+	for _, root := range []*os.File{s.scripts, s.workspace, s.artifactWorkspace, s.root} {
 		if root == nil {
 			continue
 		}
@@ -162,8 +185,11 @@ func (s *jobStaging) close(
 }
 
 func (s *jobStaging) closeHandles() error {
-	result := s.input.Close()
-	for _, root := range []*os.File{s.workspace, s.artifactWorkspace, s.root} {
+	var result error
+	if s.input != nil {
+		result = s.input.Close()
+	}
+	for _, root := range []*os.File{s.scripts, s.workspace, s.artifactWorkspace, s.root} {
 		if root != nil {
 			result = errors.Join(result, root.Close())
 		}

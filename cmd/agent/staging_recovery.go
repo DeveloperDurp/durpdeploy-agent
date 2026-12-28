@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,14 +28,10 @@ func persistHostStagingCleanup(
 	if err != nil {
 		return err
 	}
-	digest := sha256.Sum256([]byte(claim.ClaimToken))
-	marker := claimMarker{
-		DeploymentID:       int64(claim.DeploymentID),
-		TokenHash:          fmt.Sprintf("%x", digest),
-		TerminalReport:     sealed,
-		HostStagingCleanup: true,
-		HostStagingRoots:   roots,
-	}
+	marker := newClaimMarker(claim)
+	marker.TerminalReport = sealed
+	marker.HostStagingCleanup = true
+	marker.HostStagingRoots = roots
 	return writeClaimMarker(client, marker)
 }
 
@@ -46,7 +40,7 @@ func persistHostStagingCleanup(
 func (s *jobStaging) recordRoots(includeWorkspace bool) error {
 	s.recoveryRoots = nil
 	base := ""
-	for _, root := range []*os.File{s.root, s.workspace, s.artifactWorkspace} {
+	for _, root := range []*os.File{s.root, s.workspace, s.artifactWorkspace, s.scripts} {
 		if root == nil {
 			continue
 		}

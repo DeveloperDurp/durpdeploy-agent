@@ -59,14 +59,19 @@ func executeClaim(
 		return err
 	}
 	slog.Info("deployment started", "deployment_id", claim.DeploymentID)
-	if err := prepareContainerClaim(
-		ctx,
-		client,
-		claim,
-		payload.Release.Steps,
-	); err != nil {
-		clearMarker = false
-		return err
+	var hostSteps, containerSteps bool
+	for _, step := range payload.Release.Steps {
+		if step.ExecutionMode == agentproto.ExecutionContainer {
+			containerSteps = true
+		} else {
+			hostSteps = true
+		}
+	}
+	if containerSteps {
+		if err := prepareContainerClaim(ctx, client, claim); err != nil {
+			clearMarker = false
+			return err
+		}
 	}
 	executionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -167,24 +172,24 @@ func executeClaim(
 					config.ArtifactDirectory = stage.artifactDirectory
 				}
 			}
-			if err == nil && stage.container == nil {
-				err = executor.EnableHostSupervisor()
-				if err == nil {
-					err = stage.recordRoots(true)
-				}
-				if err == nil {
-					err = persistHostStagingCleanup(
-						client,
-						claim,
-						stage.recoveryRoots,
-					)
+		}
+		if err == nil && hostSteps {
+			if stage == nil {
+				stage = &jobStaging{}
+			}
+			err = stage.prepareScripts(client, executor)
+			if err == nil {
+				if containerSteps {
+					err = persistClaim(client, claim, claimCleanupPending, stage.recoveryRoots...)
+				} else {
+					err = persistHostStagingCleanup(client, claim, stage.recoveryRoots)
 				}
 			}
 		}
 		if err == nil {
 			err = executor.ExecuteSteps(executionCtx, config)
 		}
-		if err == nil && stage != nil {
+		if err == nil && payload.Release.Staging {
 			output, err = stage.prepareOutput(executionCtx)
 		}
 	}
@@ -200,13 +205,19 @@ func executeClaim(
 	}
 	flushed := make(chan error, 1)
 	go func() { flushed <- logs.Flush(ctx) }()
+	var runtimeRoots []*stagingRootRecord
 	if stage != nil && errors.Is(err, runner.ErrHostProcessCleanup) {
 		// A failed supervisor requires service-wide process cleanup on restart.
 		err = errors.Join(
 			err,
-			stage.recordRoots(false),
+			stage.recordRoots(true),
 			stage.closeHandles(),
 		)
+	} else if stage != nil && hostSteps && errors.Is(err, runner.ErrContainerCleanup) {
+		// A container step in a mixed claim failed to confirm cleanup.
+		err = errors.Join(err, stage.recordRoots(false), stage.closeHandles())
+		runtimeRoots = stage.recoveryRoots
+		stage = nil
 	} else if stage != nil {
 		err = errors.Join(
 			err,
@@ -221,23 +232,18 @@ func executeClaim(
 	if flushErr := <-flushed; flushErr != nil && err == nil {
 		err = errors.Join(runner.ErrLogDelivery, flushErr)
 	}
-	cancelMu.Lock()
 	wasCancelled := cancelled || errors.Is(err, runner.ErrCancelled) ||
 		ctx.Err() != nil
-	cancelMu.Unlock()
 	if errors.Is(err, runner.ErrContainerCleanup) {
 		clearMarker = false
+		if stage != nil && stage.container == nil {
+			return errors.Join(err, persistHostStagingCleanup(client, claim, stage.recoveryRoots))
+		}
 		reportCtx, reportCancel := context.WithTimeout(
 			context.WithoutCancel(ctx),
 			agentproto.CancelAcknowledgementTimeout,
 		)
 		defer reportCancel()
-		if stage != nil && stage.container == nil {
-			return errors.Join(
-				err,
-				persistHostStagingCleanup(client, claim, stage.recoveryRoots),
-			)
-		}
 		if reportErr := client.Result(
 			reportCtx,
 			claim.DeploymentID,
@@ -251,7 +257,7 @@ func executeClaim(
 		}
 		return errors.Join(
 			err,
-			persistClaim(client, claim, claimCleanupAcknowledged),
+			persistClaim(client, claim, claimCleanupAcknowledged, runtimeRoots...),
 		)
 	}
 	// Replace conservative cleanup state with the actual outcome before upload.

@@ -4,11 +4,17 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
 func TestMain(m *testing.M) {
 	if status, handled := HostSupervisorMain(); handled {
+		// Write exit coverage beside the temporary test binary. The job
+		// can make its working directory unwritable.
+		if err := os.Setenv("GOCOVERDIR", filepath.Dir(os.Args[0])); err != nil {
+			panic(err)
+		}
 		os.Exit(status)
 	}
 	os.Exit(m.Run())

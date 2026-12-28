@@ -22,7 +22,7 @@ func TestClaimStagingPublishesBeforeResultAndPurges(t *testing.T) {
 			script := `set -e; test "$(cat "$DURPDEPLOY_STAGE_DIR/input")" = shared; rm "$DURPDEPLOY_STAGE_DIR/input"; printf result > "$DURPDEPLOY_STAGE_DIR/output"`
 			if scenario == "pre-start-marker" {
 				script = fmt.Sprintf(
-					`root=$(dirname "$(dirname "$(dirname "$DURPDEPLOY_STAGE_DIR")")"); test "$(grep -o '"inode":' "$root/%s" | wc -l)" = 2 || exit 19; `,
+					`root=$(dirname "$(dirname "$(dirname "$DURPDEPLOY_STAGE_DIR")")"); test "$(grep -o '"inode":' "$root/%s" | wc -l)" = 3 || exit 19; `,
 					claimFileName,
 				) + script
 			}

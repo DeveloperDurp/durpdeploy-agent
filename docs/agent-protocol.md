@@ -91,14 +91,16 @@ The agent clears its serialized staging root, including workspaces moved outside
 If host cleanup fails, the agent saves a failed result and stops polling.
 The agent removes retained staging before it delivers the saved result.
 
-Host steps receive a private `DURPDEPLOY_STAGE_DIR` directory.
-Staged host attempts run under a dedicated Linux child subreaper.
+Staged host steps receive a private `DURPDEPLOY_STAGE_DIR` directory.
+The agent keeps private host scripts under its managed staging root, outside the transfer workspace.
+Every host attempt runs under a dedicated Linux child subreaper.
 The supervisor stops and reaps every remaining descendant before publication, retry, or purge.
 This includes processes that change sessions or double-fork.
 Cancellation uses the same confirmed process cleanup.
 If confirmation fails, the agent retains staging and exits for service-wide cleanup.
 The restarted service purges recorded staging before it delivers the saved failed result.
-Before execution, recovery records the path, device, and inode of both staging directories.
+Before a host step runs, recovery records the path, device, and inode of the staging root, private script directory and any transfer workspace.
+Mixed claims retain the container recovery report until runtime cleanup succeeds.
 After execution, the agent updates these records before purge.
 Startup validates these records before it clears staging.
 Recovery saves progress after each directory purge.

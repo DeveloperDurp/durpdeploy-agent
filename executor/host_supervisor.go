@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 )
 
@@ -17,15 +19,73 @@ const hostCleanupTimeout = 30 * time.Second
 // ErrHostProcessCleanup requires a service restart before staging recovery.
 var ErrHostProcessCleanup = errors.New("host process cleanup unconfirmed")
 
-// EnableHostSupervisor enables staged host execution in binaries that call
+// EnableHostSupervisor supervises all host attempts in binaries that call
 // HostSupervisorMain before their normal entry point.
 func (e *Executor) EnableHostSupervisor() error {
+	return e.EnableHostSupervisorIn(nil)
+}
+
+// EnableHostSupervisorIn uses a dedicated, empty directory for the claim.
+// The caller keeps the directory open for recovery. The executor removes its
+// contents after confirmed shutdown. A nil directory selects private temporary storage.
+func (e *Executor) EnableHostSupervisorIn(directory *os.File) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate host supervisor: %w", err)
 	}
 	e.hostSupervisor = executable
+	e.hostScripts = directory
 	return nil
+}
+
+func (e *Executor) scriptDirectory(id int64) (string, func(bool) error, error) {
+	var path string
+	if e.hostScripts != nil {
+		path = e.hostScripts.Name()
+	} else {
+		path = os.TempDir()
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if e.hostScripts == nil {
+		path, err = os.MkdirTemp(path, fmt.Sprintf("durpdeploy-%d-*", id))
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		if e.hostScripts == nil {
+			err = errors.Join(err, os.Remove(path))
+		}
+		return "", nil, err
+	}
+	if e.hostScripts != nil {
+		want, statErr := e.hostScripts.Stat()
+		got, rootErr := root.Stat(".")
+		entries, readErr := fs.ReadDir(root.FS(), ".")
+		if statErr != nil || rootErr != nil || readErr != nil || !os.SameFile(want, got) || len(entries) != 0 {
+			return "", nil, errors.Join(ErrHostProcessCleanup, ErrContainerCleanup, statErr, rootErr, readErr, root.Close())
+		}
+	}
+	// A deployment can move its working directory. Purge through the open
+	// handle, never through a replacement at its former path.
+	return path, func(confirmed bool) error {
+		if !confirmed && e.hostScripts != nil {
+			// The service must stop surviving descendants before recovery.
+			return root.Close()
+		}
+		entries, err := fs.ReadDir(root.FS(), ".")
+		for _, entry := range entries {
+			err = errors.Join(err, root.RemoveAll(entry.Name()))
+		}
+		if e.hostScripts == nil {
+			err = errors.Join(err, os.Remove(path))
+		}
+		return errors.Join(err, root.Close())
+	}, nil
 }
 
 type hostCommand struct {

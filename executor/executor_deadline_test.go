@@ -15,6 +15,7 @@ func TestExecutor_KillsCapturedProcessGroup_when_attempt_cancelled(
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	executor := newExecutorForTest(t)
+	executor.hostSupervisor = "" // Exercise the embedding fallback without re-exec.
 	graceStarted := make(chan struct{})
 	releaseGrace := make(chan struct{})
 	killCalled := make(chan int, 1)
