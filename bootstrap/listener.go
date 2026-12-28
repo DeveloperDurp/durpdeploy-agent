@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DeveloperDurp/durpdeploy-agent/protocol"
@@ -35,20 +36,25 @@ type Config struct {
 }
 
 type Listener struct {
-	server     *http.Server
-	listener   net.Listener
-	done       chan struct{}
-	paired     chan struct{}
-	expiryDone chan struct{}
-	once       sync.Once
-	pairedOnce sync.Once
+	server          *http.Server
+	listener        net.Listener
+	done            chan struct{}
+	paired          chan struct{}
+	expiryDone      chan struct{}
+	shutdownStarted atomic.Bool
+	shutdownDone    chan struct{}
+	shutdownErr     error
+	connections     sync.Map
+	pairedOnce      sync.Once
 
 	identity        agenttls.Identity
 	agentVersion    agentproto.AgentVersion
 	now             func() time.Time
 	offer           agentproto.PairingOffer
 	session         agentproto.PairingSession
-	store           agentstate.Store
+	save            func(agentstate.State) error
+	committing      chan struct{}
+	pairedID        string
 	afterPairCommit func(http.ResponseWriter) bool
 }
 
@@ -88,10 +94,10 @@ func Start(config Config) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse bootstrap agent pin: %w", err)
 	}
-	expiresAt := config.Now().Add(ttl)
-	session, err := agentproto.NewPairingSession(agentproto.PairingOffer{
-		Code: code, AgentPin: agentPin, ExpiresAt: expiresAt,
-	})
+	offer := agentproto.PairingOffer{
+		Code: code, AgentPin: agentPin, ExpiresAt: config.Now().Add(ttl),
+	}
+	session, err := agentproto.NewPairingSession(offer)
 	if err != nil {
 		return nil, fmt.Errorf("create pairing session: %w", err)
 	}
@@ -100,25 +106,24 @@ func Start(config Config) (*Listener, error) {
 		return nil, fmt.Errorf("listen for pairing: %w", err)
 	}
 	result := &Listener{
-		listener:     networkListener,
-		done:         make(chan struct{}),
-		paired:       make(chan struct{}),
-		expiryDone:   make(chan struct{}),
-		identity:     identity,
-		agentVersion: config.AgentVersion,
-		now:          config.Now,
-		offer: agentproto.PairingOffer{
-			Code: code, AgentPin: agentPin, ExpiresAt: expiresAt,
-		},
+		listener:        networkListener,
+		done:            make(chan struct{}),
+		paired:          make(chan struct{}),
+		expiryDone:      make(chan struct{}),
+		shutdownDone:    make(chan struct{}),
+		identity:        identity,
+		agentVersion:    config.AgentVersion,
+		now:             config.Now,
+		offer:           offer,
 		session:         session,
-		store:           agentstate.NewStore(config.StateDir),
+		save:            agentstate.NewStore(config.StateDir).Save,
+		committing:      make(chan struct{}, 1),
 		afterPairCommit: config.AfterPairCommit,
 	}
-	result.server = &http.Server{Handler: result.handler()}
-	go result.serve()
+	result.startServer()
 	go func() {
 		defer close(result.expiryDone)
-		timer := time.NewTimer(time.Until(expiresAt))
+		timer := time.NewTimer(time.Until(offer.ExpiresAt))
 		defer timer.Stop()
 		select {
 		case <-result.done:
@@ -127,7 +132,8 @@ func Start(config Config) (*Listener, error) {
 			return
 		case <-timer.C:
 		}
-		if !result.session.Expire(time.Now()) {
+		result.session.Expire(offer.ExpiresAt)
+		if result.session.State() != agentproto.PairingExpired {
 			return
 		}
 		shutdownCtx, cancel := context.WithTimeout(
@@ -153,25 +159,65 @@ func (listener *Listener) Done() <-chan struct{} { return listener.done }
 func (listener *Listener) Paired() <-chan struct{} { return listener.paired }
 
 func (listener *Listener) Shutdown(ctx context.Context) error {
-	var shutdownErr error
-	listener.once.Do(func() { shutdownErr = listener.server.Shutdown(ctx) })
+	if listener.shutdownStarted.CompareAndSwap(false, true) {
+		// Shutdown can itself block sending a TLS close alert to an idle peer.
+		force := sync.OnceFunc(listener.closeSockets)
+		stop := context.AfterFunc(ctx, force)
+		listener.shutdownErr = listener.server.Shutdown(ctx)
+		if !stop() || listener.shutdownErr != nil {
+			force()
+			if listener.shutdownErr == nil {
+				listener.shutdownErr = ctx.Err()
+			}
+		}
+		<-listener.done
+		close(listener.shutdownDone)
+	}
 	select {
-	case <-listener.done:
-		return shutdownErr
+	case <-listener.shutdownDone:
+		return listener.shutdownErr
 	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-listener.shutdownDone:
+			return listener.shutdownErr
+		default:
+			return ctx.Err()
+		}
 	}
 }
 
+func (listener *Listener) closeSockets() {
+	<-listener.done // Serve has registered every accepted connection.
+	listener.connections.Range(func(key, _ any) bool {
+		_ = key.(*tls.Conn).NetConn().Close()
+		return true
+	})
+}
+
+func (listener *Listener) startServer() {
+	// Leave room for both requests on the server's 15-second pairing connection.
+	listener.server = &http.Server{
+		Handler: listener.handler(),
+		ConnState: func(conn net.Conn, state http.ConnState) {
+			switch state {
+			case http.StateNew:
+				listener.connections.Store(conn, struct{}{})
+			case http.StateClosed, http.StateHijacked:
+				listener.connections.Delete(conn)
+			}
+		},
+		ReadTimeout:  20 * time.Second,
+		WriteTimeout: 20 * time.Second,
+	}
+	go listener.serve()
+}
+
 func (listener *Listener) serve() {
-	err := listener.server.Serve(tls.NewListener(listener.listener, &tls.Config{
+	_ = listener.server.Serve(tls.NewListener(listener.listener, &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{listener.identity.Certificate},
 		ClientAuth:   tls.RequestClientCert,
 	}))
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		_ = listener.listener.Close()
-	}
 	close(listener.done)
 }
 
@@ -191,24 +237,22 @@ func identityURL(address string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("parse bootstrap listen address: %w", err)
 	}
-	host = strings.Trim(host, "[]")
+	host, _, _ = strings.Cut(host, "%")
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host, err = os.Hostname()
 		if err != nil {
 			return "", fmt.Errorf("read bootstrap hostname: %w", err)
 		}
 	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
 	return "https://" + host, nil
 }
 
 func newPairingCode() (agentproto.PairingCode, error) {
 	bytes := make([]byte, agentproto.PairingCodeEntropyBytes)
-	if _, err := rand.Read(bytes); err != nil {
-		return agentproto.PairingCode{}, fmt.Errorf(
-			"generate pairing code: %w",
-			err,
-		)
-	}
+	_, _ = rand.Read(bytes)
 	return agentproto.ParsePairingCode(
 		base64.RawURLEncoding.EncodeToString(bytes),
 	)

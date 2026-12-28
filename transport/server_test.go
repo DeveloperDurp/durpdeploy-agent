@@ -3,7 +3,9 @@ package agenttls
 import (
 	"crypto/tls"
 	"net"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewServerConfig_acceptsOnlyPinnedSelfSignedClient(t *testing.T) {
@@ -24,9 +26,8 @@ func TestNewServerConfig_acceptsOnlyPinnedSelfSignedClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new server config: %v", err)
 	}
-	address, wait := serveMutualTLS(t, config)
 	clientConfig, err := NewClientConfig(
-		urlForHost(t, address, "server.example.test"),
+		"https://server.example.test",
 		[]Fingerprint{server.Fingerprint},
 	)
 	if err != nil {
@@ -35,17 +36,9 @@ func TestNewServerConfig_acceptsOnlyPinnedSelfSignedClient(t *testing.T) {
 	clientConfig.Certificates = []tls.Certificate{client.Certificate}
 
 	// When
-	connection, err := tls.Dial("tcp", address, clientConfig)
-
-	// Then
-	if err != nil {
-		t.Fatalf("dial mutually pinned peer: %v", err)
-	}
-	if err := connection.Close(); err != nil {
-		t.Fatalf("close connection: %v", err)
-	}
-	if err := wait(); err != nil {
-		t.Fatalf("server handshake: %v", err)
+	clientErr, serverErr := handshake(t, config, clientConfig)
+	if clientErr != nil || serverErr != nil {
+		t.Fatalf("mutual TLS handshake: client=%v, server=%v", clientErr, serverErr)
 	}
 }
 
@@ -63,9 +56,8 @@ func TestNewServerConfig_rejectsUnpinnedClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new server config: %v", err)
 	}
-	address, wait := serveMutualTLS(t, config)
 	clientConfig, err := NewClientConfig(
-		localURL(t, address),
+		"https://localhost",
 		[]Fingerprint{server.Fingerprint},
 	)
 	if err != nil {
@@ -74,46 +66,40 @@ func TestNewServerConfig_rejectsUnpinnedClient(t *testing.T) {
 	clientConfig.Certificates = []tls.Certificate{client.Certificate}
 
 	// When
-	connection, dialErr := tls.Dial("tcp", address, clientConfig)
-
-	// Then
-	if dialErr == nil {
-		if closeErr := connection.Close(); closeErr != nil {
-			t.Fatalf("close unpinned connection: %v", closeErr)
-		}
-	}
-	if err := wait(); err == nil {
-		t.Fatal("server accepted unpinned client")
+	clientErr, serverErr := handshake(t, config, clientConfig)
+	if clientErr != nil || serverErr == nil || !strings.Contains(serverErr.Error(), "fingerprint is not pinned") {
+		t.Fatalf("expected server pin rejection: client=%v, server=%v", clientErr, serverErr)
 	}
 }
 
-func serveMutualTLS(t *testing.T, config *tls.Config) (string, func() error) {
+func handshake(t *testing.T, server, client *tls.Config) (error, error) {
 	t.Helper()
-	listener, err := tls.Listen("tcp", "127.0.0.1:0", config)
+	const timeout = 3 * time.Second
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", server)
 	if err != nil {
-		t.Fatalf("listen TLS: %v", err)
+		t.Fatal(err)
 	}
+	defer func() { _ = listener.Close() }()
 	done := make(chan error, 1)
 	go func() {
-		connection, acceptErr := listener.Accept()
-		if acceptErr == nil {
-			tlsConnection, ok := connection.(*tls.Conn)
-			if !ok {
-				acceptErr = net.ErrClosed
-			} else {
-				acceptErr = tlsConnection.Handshake()
+		conn, err := listener.Accept()
+		if err == nil {
+			if err = conn.SetDeadline(time.Now().Add(timeout)); err == nil {
+				err = conn.(*tls.Conn).Handshake()
 			}
-			if closeErr := connection.Close(); closeErr != nil &&
-				acceptErr == nil {
-				acceptErr = closeErr
-			}
+			_ = conn.Close()
 		}
-		done <- acceptErr
+		done <- err
 	}()
-	return listener.Addr().String(), func() error {
-		if err := listener.Close(); err != nil {
-			return err
-		}
-		return <-done
+	conn, clientErr := tls.DialWithDialer(&net.Dialer{Timeout: timeout}, "tcp", listener.Addr().String(), client)
+	if clientErr == nil {
+		_ = conn.Close()
+	}
+	select {
+	case serverErr := <-done:
+		return clientErr, serverErr
+	case <-time.After(timeout):
+		t.Fatal("server handshake timed out")
+		return nil, nil
 	}
 }

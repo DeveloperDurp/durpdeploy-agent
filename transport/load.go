@@ -49,8 +49,8 @@ func LoadExisting(directory string) (Identity, error) {
 			"agent identity private key is not Ed25519",
 		)
 	}
-	return Identity{
+	return confirmIdentity(directory, Identity{
 		Certificate: certificate,
 		Fingerprint: FingerprintOf(parsed.Raw),
-	}, nil
+	})
 }

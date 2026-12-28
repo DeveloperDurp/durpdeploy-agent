@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -42,7 +43,11 @@ func LoadOrCreate(directory string, serverURL string) (Identity, error) {
 	certPEM, certErr := os.ReadFile(certPath)
 	keyPEM, keyErr := os.ReadFile(keyPath)
 	if certErr == nil && keyErr == nil {
-		return loadIdentity(certPEM, keyPEM, hostname)
+		identity, err := loadIdentity(certPEM, keyPEM, hostname)
+		if err != nil {
+			return Identity{}, err
+		}
+		return confirmIdentity(directory, identity)
 	}
 	if certErr != nil && !os.IsNotExist(certErr) {
 		return Identity{}, fmt.Errorf("read identity certificate: %w", certErr)
@@ -50,8 +55,20 @@ func LoadOrCreate(directory string, serverURL string) (Identity, error) {
 	if keyErr != nil && !os.IsNotExist(keyErr) {
 		return Identity{}, fmt.Errorf("read identity private key: %w", keyErr)
 	}
-	if certErr == nil || keyErr == nil {
+	if certErr == nil {
 		return Identity{}, fmt.Errorf("incomplete identity in %s", directory)
+	}
+	if keyErr == nil {
+		block, _ := pem.Decode(keyPEM)
+		if block == nil {
+			return Identity{}, fmt.Errorf("invalid incomplete identity key")
+		}
+		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		privateKey, ok := key.(ed25519.PrivateKey)
+		if err != nil || !ok {
+			return Identity{}, fmt.Errorf("invalid incomplete identity key")
+		}
+		return finishIdentity(certPath, keyPEM, privateKey.Public().(ed25519.PublicKey), hostname)
 	}
 	return createIdentity(certPath, keyPath, hostname)
 }
@@ -108,13 +125,58 @@ func createIdentity(
 	keyPEM := pem.EncodeToMemory(
 		&pem.Block{Type: "PRIVATE KEY", Bytes: privateKeyDER},
 	)
-	if err := writePrivateFileAtomically(keyPath, keyPEM, 0o600); err != nil {
+	// Stage only the public certificate before the key becomes visible.
+	// Distinct creators cannot overwrite one another's recovery material.
+	if err := writePrivateFileAtomically(pendingCertificate(certPath, publicKey), certPEM, 0o644, true); err != nil {
 		return Identity{}, err
 	}
-	if err := writePrivateFileAtomically(certPath, certPEM, 0o644); err != nil {
+	if err := writePrivateFileAtomically(keyPath, keyPEM, 0o600, false); err != nil {
 		return Identity{}, err
 	}
-	return loadIdentity(certPEM, keyPEM, hostname)
+	return finishIdentity(certPath, keyPEM, publicKey, hostname)
+}
+
+func pendingCertificate(certPath string, publicKey ed25519.PublicKey) string {
+	return fmt.Sprintf("%s.pending-%x", certPath, publicKey)
+}
+
+func finishIdentity(certPath string, keyPEM []byte, publicKey ed25519.PublicKey, hostname string) (Identity, error) {
+	pending := pendingCertificate(certPath, publicKey)
+	certPEM, err := os.ReadFile(pending)
+	if err != nil {
+		return Identity{}, fmt.Errorf("incomplete identity: %w", err)
+	}
+	identity, err := loadIdentity(certPEM, keyPEM, hostname)
+	if err != nil {
+		return Identity{}, err
+	}
+	if err := writePrivateFileAtomically(certPath, certPEM, 0o644, false); err != nil {
+		return Identity{}, err
+	}
+	return retireCertificate(pending, identity)
+}
+
+// A failed directory sync can leave both final files visible. Confirm the
+// publication before either loader advertises this identity.
+func confirmIdentity(directory string, identity Identity) (Identity, error) {
+	key := identity.Certificate.PrivateKey.(ed25519.PrivateKey)
+	pending := pendingCertificate(filepath.Join(directory, CertificateFileName), key.Public().(ed25519.PublicKey))
+	if _, err := os.Lstat(pending); os.IsNotExist(err) {
+		return identity, nil
+	} else if err != nil {
+		return Identity{}, fmt.Errorf("check staged certificate: %w", err)
+	}
+	if err := syncIdentityDirectory(directory); err != nil {
+		return Identity{}, err
+	}
+	return retireCertificate(pending, identity)
+}
+
+func retireCertificate(pending string, identity Identity) (Identity, error) {
+	if err := os.Remove(pending); err != nil && !os.IsNotExist(err) {
+		return Identity{}, fmt.Errorf("remove staged certificate: %w", err)
+	}
+	return identity, nil
 }
 
 func loadIdentity(
@@ -155,6 +217,7 @@ func writePrivateFileAtomically(
 	path string,
 	contents []byte,
 	mode os.FileMode,
+	staging bool,
 ) (err error) {
 	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -162,11 +225,8 @@ func writePrivateFileAtomically(
 	}
 	temporaryPath := file.Name()
 	defer func() {
-		if removeErr := os.Remove(
-			temporaryPath,
-		); removeErr != nil && !os.IsNotExist(removeErr) &&
-			err == nil {
-			err = fmt.Errorf("remove temporary identity file: %w", removeErr)
+		if err != nil {
+			_ = os.Remove(temporaryPath)
 		}
 	}()
 	if err := file.Chmod(mode); err != nil {
@@ -184,8 +244,31 @@ func writePrivateFileAtomically(
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close temporary identity file: %w", err)
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return fmt.Errorf("replace identity file: %w", err)
+	// Publish without replacing any existing identity, even on a creation race.
+	if err := os.Link(temporaryPath, path); err != nil {
+		return fmt.Errorf("publish identity file: %w", err)
+	}
+	// Only this newly linked staging file is disposable before key publication.
+	if staging {
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, os.Remove(path))
+			}
+		}()
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		return fmt.Errorf("remove temporary identity file: %w", err)
+	}
+	return syncIdentityDirectory(filepath.Dir(path))
+}
+
+func syncIdentityDirectory(directory string) error {
+	dir, err := os.Open(directory)
+	if err != nil {
+		return fmt.Errorf("open identity directory: %w", err)
+	}
+	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+		return fmt.Errorf("sync identity directory: %w", err)
 	}
 	return nil
 }

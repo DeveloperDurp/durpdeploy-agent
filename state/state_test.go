@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
 
 	"github.com/DeveloperDurp/durpdeploy-agent/transport"
@@ -47,12 +47,15 @@ func TestStore_SaveLoadPersistsOnlyPairingState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read state: %v", err)
 	}
-	for _, forbidden := range []string{
-		"payload", "variable", "pair-code", "server-key", "private-key",
-	} {
-		if strings.Contains(string(contents), forbidden) {
-			t.Fatalf("state contains forbidden %q field", forbidden)
-		}
+	var fields map[string]any
+	if err := json.Unmarshal(contents, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fields, map[string]any{
+		"server_url": want.ServerURL, "server_pins": []any{pin.String()},
+		"agent_id": want.AgentID, "agent_version": want.AgentVersion,
+	}) {
+		t.Fatal("unexpected fields or values in saved pairing state")
 	}
 }
 
@@ -91,23 +94,14 @@ func TestStore_LoadReadsLegacyStateWithoutAgentVersion(t *testing.T) {
 	directory := t.TempDir()
 	store := NewStore(directory)
 	pin := agenttls.FingerprintOf([]byte("server-certificate"))
-	contents, err := json.Marshal(diskState{
-		ServerURL:  "https://agent.example.test:9443",
-		ServerPins: []string{pin.String()},
-		AgentID:    "agent-1",
-	})
-	if err != nil {
-		t.Fatalf("marshal legacy state: %v", err)
-	}
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		t.Fatalf("create state directory: %v", err)
-	}
+	const legacy = `{"server_url":"https://agent.example.test:9443","agent_id":"agent-1",
+		"server_pins":["bae890af22e538a433be549c3584304e03feda39cce51b652074b0aa5c76371a"]}`
 	if err := os.Chmod(directory, 0o700); err != nil {
 		t.Fatalf("secure state directory: %v", err)
 	}
 	if err := os.WriteFile(
 		filepath.Join(directory, FileName),
-		contents,
+		[]byte(legacy),
 		0o600,
 	); err != nil {
 		t.Fatalf("write legacy state: %v", err)
@@ -120,7 +114,8 @@ func TestStore_LoadReadsLegacyStateWithoutAgentVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load legacy state: %v", err)
 	}
-	if got.ServerURL == "" || got.AgentID == "" || len(got.ServerPins) != 1 {
+	if got.ServerURL != "https://agent.example.test:9443" || got.AgentID != "agent-1" ||
+		got.AgentVersion != "" || len(got.ServerPins) != 1 || got.ServerPins[0] != pin {
 		t.Fatalf("loaded legacy state = %#v", got)
 	}
 }
@@ -152,6 +147,16 @@ func TestStore_LoadRequiresRePairWhenDirectoryIsAccessible(t *testing.T) {
 	}
 	if err := store.Save(state); err != nil {
 		t.Fatalf("save state: %v", err)
+	}
+	path := filepath.Join(directory, FileName)
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(); !errors.Is(err, ErrRePairRequired) {
+		t.Fatalf("public state accepted: %v", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Chmod(directory, 0o755); err != nil {
 		t.Fatalf("relax state directory: %v", err)
@@ -247,5 +252,42 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("mode %s = %04o, want %04o", path, got, want)
+	}
+}
+
+func TestStore_ReconcilesVisibleStateAfterDirectorySyncFailure(t *testing.T) {
+	store := NewStore(t.TempDir())
+	want := State{
+		ServerURL: "https://agent.example.test", AgentID: "agent-1",
+		ServerPins: []agenttls.Fingerprint{agenttls.FingerprintOf([]byte("server"))},
+	}
+	failed := errors.New("directory sync failed")
+	failSync := func(string) error { return failed }
+	if err := store.save(want, failSync); !errors.Is(err, failed) {
+		t.Fatalf("save after rename = %v", err)
+	}
+	assertMode(t, filepath.Join(store.directory, FileName), 0o600)
+	got, err := store.load(failSync)
+	if !errors.Is(err, failed) || errors.Is(err, ErrRePairRequired) || got.AgentID != "" {
+		t.Fatalf("unconfirmed publication allowed polling or re-pairing: %v", err)
+	}
+	got, err = NewStore(store.directory).Load()
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("recovery did not confirm original state: %v", err)
+	}
+}
+
+func TestNew_CopiesDistinctServerPins(t *testing.T) {
+	pins := []agenttls.Fingerprint{{1}, {2}}
+	state, err := New("https://agent.example.test", pins, "agent-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins[1] = pins[0]
+	if state.ServerPins[1] != (agenttls.Fingerprint{2}) {
+		t.Fatal("changing the input pins changed the saved trust")
+	}
+	if _, err := New(state.ServerURL, pins, state.AgentID); err == nil {
+		t.Fatal("duplicate server pins accepted")
 	}
 }

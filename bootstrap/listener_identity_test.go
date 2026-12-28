@@ -79,3 +79,19 @@ func TestStart_portChangePreservesIdentityAndPairingState(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityURL_PreservesIPv6SAN(t *testing.T) {
+	for _, host := range []string{"::1", "2001:db8::feed"} {
+		endpoint, err := identityURL(net.JoinHostPort(host, "0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := agenttls.LoadOrCreate(t.TempDir(), endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := identity.Certificate.Leaf.VerifyHostname(host); err != nil {
+			t.Errorf("identity for %s: %v", host, err)
+		}
+	}
+}

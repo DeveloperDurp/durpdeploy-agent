@@ -96,8 +96,6 @@ func (s PairingSession) CodeHash() PairingCodeHash {
 	if s.current == nil {
 		return PairingCodeHash{}
 	}
-	s.current.mu.Lock()
-	defer s.current.mu.Unlock()
 	return s.current.codeHash
 }
 
@@ -153,15 +151,19 @@ func (s PairingSession) Prepare(
 			ErrPairingCodeExpired,
 		)
 	}
+	return s.current.validate(confirmation)
+}
+
+func (current *pairingSessionState) validate(confirmation PairingConfirmation) error {
 	if !confirmation.Code.valid ||
-		!s.current.codeHash.matches(confirmation.Code) {
+		!current.codeHash.matches(confirmation.Code) {
 		return protocolError(
 			"pairing_code",
 			ReasonInvalid,
 			ErrPairingCodeMismatch,
 		)
 	}
-	if !s.current.expectedAgent.matches(confirmation.ObservedAgent) {
+	if !current.expectedAgent.matches(confirmation.ObservedAgent) {
 		return protocolError(
 			"agent_pin",
 			ReasonInvalid,
@@ -240,27 +242,8 @@ func (s PairingSession) pair(
 			ErrPairingCodeExpired,
 		)
 	}
-	if !confirmation.Code.valid ||
-		!s.current.codeHash.matches(confirmation.Code) {
-		return s, protocolError(
-			"pairing_code",
-			ReasonInvalid,
-			ErrPairingCodeMismatch,
-		)
-	}
-	if !s.current.expectedAgent.matches(confirmation.ObservedAgent) {
-		return s, protocolError(
-			"agent_pin",
-			ReasonInvalid,
-			ErrAgentFingerprintMismatch,
-		)
-	}
-	if !confirmation.ServerPin.valid || !confirmation.PullEndpoint.valid() {
-		return s, protocolError(
-			"pairing_confirmation",
-			ReasonInvalid,
-			ErrInvalidPairingConfirmation,
-		)
+	if err := s.current.validate(confirmation); err != nil {
+		return s, err
 	}
 	trust := MutualTrust{
 		Agent:  s.current.expectedAgent,

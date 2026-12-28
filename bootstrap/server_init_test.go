@@ -6,7 +6,9 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 
 func TestBootstrap_AcceptsServerCertOnlyAfterCodeMatch(t *testing.T) {
 	// Given
-	listener := newServerInitListener(t, time.Now)
+	listener := newServerInitListener(t, agentbootstrap.Config{})
 	serverIdentity := newServerInitIdentity(t)
 	pullEndpoint := testServerInitEndpoint(t)
 	wrongCode := testServerInitCode(t, 0)
@@ -61,11 +63,17 @@ func TestBootstrap_AcceptsServerCertOnlyAfterCodeMatch(t *testing.T) {
 
 func TestBootstrap_RejectsExpiredCode(t *testing.T) {
 	// Given
-	now := time.Now()
-	clock := now
-	listener := newServerInitListener(t, func() time.Time { return clock })
 	serverIdentity := newServerInitIdentity(t)
-	clock = now.Add(10*time.Minute + time.Nanosecond)
+	var started atomic.Bool
+	listener := newServerInitListener(t, agentbootstrap.Config{
+		PairingTTL: time.Second,
+		Now: func() time.Time {
+			if started.Swap(true) {
+				return time.Now().Add(time.Second)
+			}
+			return time.Now()
+		},
+	})
 
 	// When
 	status := postServerInit(
@@ -89,11 +97,16 @@ func TestBootstrap_RejectsExpiredCode(t *testing.T) {
 			http.StatusUnauthorized,
 		)
 	}
+	select {
+	case <-listener.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("request expired offer but timer left listener running")
+	}
 }
 
 func TestBootstrap_RejectsServerCertAfterCommit(t *testing.T) {
 	// Given
-	listener := newServerInitListener(t, time.Now)
+	listener := newServerInitListener(t, agentbootstrap.Config{})
 	firstServer := newServerInitIdentity(t)
 	secondServer := newServerInitIdentity(t)
 	pullEndpoint := testServerInitEndpoint(t)
@@ -139,7 +152,7 @@ func TestBootstrap_RejectsServerCertAfterCommit(t *testing.T) {
 
 func TestBootstrap_GetDoesNotRevealPairingCode(t *testing.T) {
 	// Given
-	listener := newServerInitListener(t, time.Now)
+	listener := newServerInitListener(t, agentbootstrap.Config{})
 	client := &http.Client{
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{
 			MinVersion:         tls.VersionTLS13,
@@ -167,6 +180,17 @@ func TestBootstrap_GetDoesNotRevealPairingCode(t *testing.T) {
 	})
 
 	// Then
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := json.Marshal(listener.Offer().Code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(content, code[1:len(code)-1]) {
+		t.Fatal("GET exposed the pairing code")
+	}
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf(
 			"GET status = %d, want %d",
@@ -178,7 +202,7 @@ func TestBootstrap_GetDoesNotRevealPairingCode(t *testing.T) {
 
 func TestBootstrap_RejectsUnauthenticatedServerInit(t *testing.T) {
 	// Given
-	listener := newServerInitListener(t, time.Now)
+	listener := newServerInitListener(t, agentbootstrap.Config{})
 	serverIdentity := newServerInitIdentity(t)
 	body := serverInitRequest(
 		t,
@@ -240,7 +264,7 @@ func TestBootstrap_RejectsUnauthenticatedServerInit(t *testing.T) {
 
 func TestBootstrap_RejectsMismatchedServerCertificate(t *testing.T) {
 	// Given
-	listener := newServerInitListener(t, time.Now)
+	listener := newServerInitListener(t, agentbootstrap.Config{})
 	expectedServer := newServerInitIdentity(t)
 	otherServer := newServerInitIdentity(t)
 	body := serverInitRequest(
@@ -278,13 +302,14 @@ func TestBootstrap_RejectsMismatchedServerCertificate(t *testing.T) {
 
 func newServerInitListener(
 	t *testing.T,
-	now func() time.Time,
+	config agentbootstrap.Config,
 ) *agentbootstrap.Listener {
 	t.Helper()
-	stateDir := t.TempDir()
-	listener, err := agentbootstrap.Start(agentbootstrap.Config{
-		StateDir: stateDir, ListenAddr: "127.0.0.1:0", Now: now,
-	})
+	if config.StateDir == "" {
+		config.StateDir = t.TempDir()
+	}
+	config.ListenAddr = "127.0.0.1:0"
+	listener, err := agentbootstrap.Start(config)
 	if err != nil {
 		t.Fatalf("start listener: %v", err)
 	}

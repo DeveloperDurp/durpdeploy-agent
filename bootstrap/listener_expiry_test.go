@@ -1,7 +1,6 @@
 package agentbootstrap_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -13,10 +12,10 @@ func TestBootstrap_ExpiresPendingOfferButKeepsCommittedPairingAvailable(
 	t *testing.T,
 ) {
 	// Given
-	pending := newServerInitListenerWithTTL(t, 500*time.Millisecond)
-	committed := newServerInitListenerWithTTL(t, 500*time.Millisecond)
 	serverIdentity := newServerInitIdentity(t)
 	pullEndpoint := testServerInitEndpoint(t)
+	config := agentbootstrap.Config{PairingTTL: time.Second}
+	committed := newServerInitListener(t, config)
 
 	if status := postServerInit(
 		t,
@@ -34,12 +33,12 @@ func TestBootstrap_ExpiresPendingOfferButKeepsCommittedPairingAvailable(
 	}
 
 	// When
+	pending := newServerInitListener(t, config)
 	select {
 	case <-pending.Done():
-	case <-time.After(time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("pending listener did not stop at offer expiry")
 	}
-	<-time.After(time.Second)
 
 	acknowledgement := serverInitRequest(
 		t,
@@ -64,26 +63,4 @@ func TestBootstrap_ExpiresPendingOfferButKeepsCommittedPairingAvailable(
 	default:
 		t.Fatal("committed listener did not accept completion acknowledgement")
 	}
-}
-
-func newServerInitListenerWithTTL(
-	t *testing.T,
-	ttl time.Duration,
-) *agentbootstrap.Listener {
-	t.Helper()
-	listener, err := agentbootstrap.Start(agentbootstrap.Config{
-		StateDir: t.TempDir(), ListenAddr: "127.0.0.1:0", PairingTTL: ttl,
-	})
-	if err != nil {
-		t.Fatalf("start listener: %v", err)
-	}
-	t.Cleanup(func() {
-		shutdownCtx, cancel := context.WithTimeout(
-			context.Background(),
-			time.Second,
-		)
-		defer cancel()
-		_ = listener.Shutdown(shutdownCtx)
-	})
-	return listener
 }

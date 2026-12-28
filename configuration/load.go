@@ -22,23 +22,15 @@ func Load() (Config, error) { return LoadWithLookup(os.LookupEnv) }
 // LoadWithLookup preserves explicitly empty overrides. An empty file selector
 // disables file loading. Relative paths use the process working directory.
 func LoadWithLookup(lookup Lookup) (Config, error) {
-	var reader io.Reader
-	if path, _ := lookup(FileEnv); path != "" {
+	cfg := Defaults()
+	value := reflect.ValueOf(&cfg).Elem()
+	if path, set := lookup(FileEnv); set && path != "" {
 		file, err := os.Open(path)
 		if err != nil {
 			return Config{}, fmt.Errorf("cannot read %s", FileEnv)
 		}
 		defer func() { _ = file.Close() }()
-		reader = file
-	}
-	return resolve(reader, lookup)
-}
-
-func resolve(reader io.Reader, lookup Lookup) (Config, error) {
-	cfg := Defaults()
-	value := reflect.ValueOf(&cfg).Elem()
-	if reader != nil {
-		decoder := yaml.NewDecoder(reader)
+		decoder := yaml.NewDecoder(file)
 		var document yaml.Node
 		if err := decoder.Decode(&document); err != nil {
 			return Config{}, errors.New("invalid YAML configuration")

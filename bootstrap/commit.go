@@ -1,8 +1,10 @@
 package agentbootstrap
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"os"
 
 	"github.com/DeveloperDurp/durpdeploy-agent/protocol"
 	"github.com/DeveloperDurp/durpdeploy-agent/state"
@@ -33,27 +35,14 @@ func (listener *Listener) serverInit(
 		writer.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	_, err = listener.session.PairAndCommit(
-		listener.now(),
-		agentproto.PairingConfirmation{
-			Code: pairRequest.PairingCode, ObservedAgent: pairRequest.AgentPin,
-			ServerPin: serverPin, PullEndpoint: pairRequest.PullEndpoint,
-		},
-		func() error {
-			state, stateErr := agentstate.New(
-				pairRequest.PullEndpoint.String(),
-				[]agenttls.Fingerprint{serverFingerprint},
-				pairRequest.AgentID,
-			)
-			if stateErr != nil {
-				return stateErr
-			}
-			state.AgentVersion = string(listener.agentVersion)
-			return listener.store.Save(state)
-		},
-	)
+	err = listener.commit(request.Context(), pairRequest, serverFingerprint)
 	if err != nil {
+		var pathErr *os.PathError
+		var linkErr *os.LinkError
 		switch {
+		case errors.As(err, &pathErr), errors.As(err, &linkErr),
+			errors.Is(err, http.ErrServerClosed), errors.Is(err, context.Canceled):
+			writer.WriteHeader(http.StatusServiceUnavailable)
 		case errors.Is(err, agentproto.ErrPairingCodeUsed):
 			writer.WriteHeader(http.StatusGone)
 		default:
@@ -68,4 +57,47 @@ func (listener *Listener) serverInit(
 	if pairRequest.CompletionAck {
 		listener.pairedOnce.Do(func() { close(listener.paired) })
 	}
+}
+
+func (listener *Listener) commit(
+	ctx context.Context,
+	pairRequest agentproto.PairRequest,
+	serverFingerprint agenttls.Fingerprint,
+) error {
+	// Serialize the clock sample and agent ID with the session's durable commit.
+	select {
+	case listener.committing <- struct{}{}:
+		defer func() { <-listener.committing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-listener.done:
+		return http.ErrServerClosed
+	default:
+	}
+	if listener.pairedID != "" && listener.pairedID != pairRequest.AgentID {
+		return agentproto.ErrPairingCodeUsed
+	}
+	_, err := listener.session.PairAndCommit(
+		listener.now(),
+		agentproto.PairingConfirmation{
+			Code: pairRequest.PairingCode, ObservedAgent: pairRequest.AgentPin,
+			ServerPin: pairRequest.ServerPin, PullEndpoint: pairRequest.PullEndpoint,
+		},
+		func() error {
+			return listener.save(agentstate.State{
+				ServerURL:    pairRequest.PullEndpoint.String(),
+				ServerPins:   []agenttls.Fingerprint{serverFingerprint},
+				AgentID:      pairRequest.AgentID,
+				AgentVersion: string(listener.agentVersion),
+			})
+		},
+	)
+	if err == nil {
+		listener.pairedID = pairRequest.AgentID
+	}
+	return err
 }

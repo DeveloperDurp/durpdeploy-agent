@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -13,9 +15,26 @@ import (
 )
 
 func runBootstrap(ctx context.Context, config agentbootstrap.Config) error {
+	paired, err := runPairingOffer(ctx, config)
+	if !errors.Is(err, agentstate.ErrRePairRequired) {
+		return err
+	}
+	// An expired offer can leave a visible state file after a failed sync.
+	// Keep renewing here so the supervisor cannot mistake it for an ACK.
+	for !paired && ctx.Err() == nil {
+		slog.Warn("pairing incomplete; retrying", "err", err, "retry_in", reconnectDelay)
+		if !waitForRetry(ctx) {
+			return ctx.Err()
+		}
+		paired, err = runPairingOffer(ctx, config)
+	}
+	return err
+}
+
+func runPairingOffer(ctx context.Context, config agentbootstrap.Config) (paired bool, err error) {
 	listener, err := agentbootstrap.Start(config)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(
@@ -23,26 +42,26 @@ func runBootstrap(ctx context.Context, config agentbootstrap.Config) error {
 			time.Second,
 		)
 		defer cancel()
-		_ = listener.Shutdown(shutdownCtx)
+		err = errors.Join(err, listener.Shutdown(shutdownCtx))
 	}()
 	encoded, err := json.Marshal(listener.Offer().Code)
 	if err != nil {
-		return fmt.Errorf("encode pairing code: %w", err)
+		return false, fmt.Errorf("encode pairing code: %w", err)
 	}
 	var code string
 	if err := json.Unmarshal(encoded, &code); err != nil {
-		return fmt.Errorf("decode pairing code: %w", err)
+		return false, fmt.Errorf("decode pairing code: %w", err)
 	}
 	if err := writePairingOffer(os.Stdout, code, listener.Offer().AgentPin.String()); err != nil {
-		return err
+		return false, err
 	}
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	case <-listener.Paired():
-		return nil
+		return true, nil
 	case <-listener.Done():
-		return agentstate.ErrRePairRequired
+		return false, agentstate.ErrRePairRequired
 	}
 }
 

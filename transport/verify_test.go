@@ -7,7 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
-	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,24 +20,15 @@ func TestNewClientConfig_acceptsOnlyPinnedValidSelfSignedHostname(
 	if err != nil {
 		t.Fatalf("create server identity: %v", err)
 	}
-	address, wait := serveTLS(t, identity.Certificate)
-	defer wait()
-	serverURL := localURL(t, address)
-
 	// When
 	config, err := NewClientConfig(
-		serverURL,
+		"https://localhost",
 		[]Fingerprint{identity.Fingerprint},
 	)
 	if err != nil {
 		t.Fatalf("new client config: %v", err)
 	}
-	connection, err := tls.Dial("tcp", address, config)
-	if err != nil {
-		t.Fatalf("dial pinned server: %v", err)
-	}
-	_ = connection.Close()
-
+	checkClient(t, identity.Certificate, config, "")
 }
 
 func TestNewBootstrapClientConfig_acceptsMismatchedSANForBootstrap(
@@ -49,11 +40,9 @@ func TestNewBootstrapClientConfig_acceptsMismatchedSANForBootstrap(
 		notBefore: time.Now().Add(-time.Minute),
 		notAfter:  time.Now().Add(time.Hour),
 	})
-	address, wait := serveTLS(t, identity)
-	defer wait()
 
 	// When
-	config, err := NewBootstrapClientConfig(localURL(t, address))
+	config, err := NewBootstrapClientConfig("https://localhost")
 	if err != nil {
 		t.Fatalf("new bootstrap client config: %v", err)
 	}
@@ -63,11 +52,7 @@ func TestNewBootstrapClientConfig_acceptsMismatchedSANForBootstrap(
 			config.MinVersion,
 		)
 	}
-	connection, err := tls.Dial("tcp", address, config)
-	if err != nil {
-		t.Fatalf("dial bootstrap peer: %v", err)
-	}
-	_ = connection.Close()
+	checkClient(t, identity, config, "")
 }
 
 func TestNewPairingBootstrapClientConfig_enforcesPinnedBootstrapPeer(
@@ -79,18 +64,10 @@ func TestNewPairingBootstrapClientConfig_enforcesPinnedBootstrapPeer(
 		notBefore: time.Now().Add(-time.Minute),
 		notAfter:  time.Now().Add(time.Hour),
 	})
-	wrongPin := selfSignedCertificate(t, certificateTestOptions{
-		hostnames: []string{"pairing-peer.example.test"},
-		notBefore: time.Now().Add(-time.Minute),
-		notAfter:  time.Now().Add(time.Hour),
-	})
-
 	t.Run("accepts matching fingerprint", func(t *testing.T) {
 		// When
-		address, wait := serveTLS(t, identity)
-		defer wait()
 		config, err := NewPairingBootstrapClientConfig(
-			localURL(t, address),
+			"https://localhost",
 			FingerprintOf(identity.Certificate[0]),
 		)
 		if err != nil {
@@ -99,29 +76,19 @@ func TestNewPairingBootstrapClientConfig_enforcesPinnedBootstrapPeer(
 		if config.MinVersion != tls.VersionTLS13 {
 			t.Fatalf("client min version = %v, want TLS 1.3", config.MinVersion)
 		}
-		connection, err := tls.Dial("tcp", address, config)
-		if err != nil {
-			t.Fatalf("dial pinned bootstrap peer: %v", err)
-		}
-		_ = connection.Close()
+		checkClient(t, identity, config, "")
 	})
 
 	t.Run("rejects wrong fingerprint", func(t *testing.T) {
 		// When
-		address, wait := serveTLS(t, identity)
-		defer wait()
 		config, err := NewPairingBootstrapClientConfig(
-			localURL(t, address),
-			FingerprintOf(wrongPin.Certificate[0]),
+			"https://localhost",
+			Fingerprint{},
 		)
 		if err != nil {
 			t.Fatalf("new pairing bootstrap client config: %v", err)
 		}
-		connection, err := tls.Dial("tcp", address, config)
-		if err == nil {
-			_ = connection.Close()
-			t.Fatal("wrong pin completed TLS handshake")
-		}
+		checkClient(t, identity, config, "fingerprint is not pinned")
 	})
 }
 
@@ -146,39 +113,33 @@ func TestNewClientConfig_rejectsWrongPinHostnameAndExpiry(t *testing.T) {
 		name        string
 		certificate tls.Certificate
 		pins        []Fingerprint
+		want        string
 	}{
-		{"wrong pin", valid.Certificate, []Fingerprint{{}}},
+		{"wrong pin", valid.Certificate, []Fingerprint{{}}, "fingerprint is not pinned"},
 		{
 			"wrong hostname",
 			wrongHost.Certificate,
-			[]Fingerprint{wrongHost.Fingerprint},
+			[]Fingerprint{wrongHost.Fingerprint}, "not localhost",
 		},
 		{
 			"expired",
 			expired,
-			[]Fingerprint{FingerprintOf(expired.Certificate[0])},
+			[]Fingerprint{FingerprintOf(expired.Certificate[0])}, "outside its validity window",
 		},
 		{
 			"not self-signed",
 			notSelfSigned,
-			[]Fingerprint{FingerprintOf(notSelfSigned.Certificate[0])},
+			[]Fingerprint{FingerprintOf(notSelfSigned.Certificate[0])}, "not self-signed",
 		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			// When
-			address, wait := serveTLS(t, test.certificate)
-			defer wait()
-			config, err := NewClientConfig(localURL(t, address), test.pins)
+			config, err := NewClientConfig("https://localhost", test.pins)
 			if err != nil {
 				t.Fatalf("new client config: %v", err)
 			}
-			connection, err := tls.Dial("tcp", address, config)
-			if err == nil {
-				_ = connection.Close()
-				t.Fatal("invalid peer completed TLS handshake")
-			}
-
+			checkClient(t, test.certificate, config, test.want)
 		})
 	}
 }
@@ -193,80 +154,41 @@ func TestNewClientConfig_acceptsOldAndNewPinsDuringRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create new identity: %v", err)
 	}
-	address, wait := serveTLS(t, newIdentity.Certificate)
-	defer wait()
-
-	// When
-	config, err := NewClientConfig(
-		localURL(t, address),
-		[]Fingerprint{oldIdentity.Fingerprint, newIdentity.Fingerprint},
-	)
+	pins := []Fingerprint{oldIdentity.Fingerprint, newIdentity.Fingerprint}
+	config, err := NewClientConfig("https://localhost", pins)
 	if err != nil {
-		t.Fatalf("new client config: %v", err)
+		t.Fatal(err)
 	}
-	connection, err := tls.Dial("tcp", address, config)
-	if err != nil {
-		t.Fatalf("dial rotated server: %v", err)
-	}
-	_ = connection.Close()
-	promoted, err := PromotePendingPin(
-		[]Fingerprint{oldIdentity.Fingerprint, newIdentity.Fingerprint},
-		newIdentity.Fingerprint,
-	)
+	checkClient(t, oldIdentity.Certificate, config, "")
+	checkClient(t, newIdentity.Certificate, config, "")
+	promoted, err := PromotePendingPin(pins, newIdentity.Fingerprint)
 	if err != nil {
 		t.Fatalf("promote pending pin: %v", err)
 	}
 	if len(promoted) != 1 || promoted[0] != newIdentity.Fingerprint {
 		t.Fatal("promotion retained the old fingerprint")
 	}
-	oldAddress, oldWait := serveTLS(t, oldIdentity.Certificate)
-	defer oldWait()
-	promotedConfig, err := NewClientConfig(localURL(t, oldAddress), promoted)
+	promotedConfig, err := NewClientConfig("https://localhost", promoted)
 	if err != nil {
-		t.Fatalf("new promoted config: %v", err)
+		t.Fatal(err)
 	}
-	oldConnection, err := tls.Dial("tcp", oldAddress, promotedConfig)
-	if err == nil {
-		_ = oldConnection.Close()
-		t.Fatal("promoted configuration accepted old identity")
-	}
+	checkClient(t, newIdentity.Certificate, promotedConfig, "")
+	checkClient(t, oldIdentity.Certificate, promotedConfig, "fingerprint is not pinned")
 }
 
-func serveTLS(t *testing.T, certificate tls.Certificate) (string, func()) {
+func checkClient(t *testing.T, cert tls.Certificate, client *tls.Config, want string) {
 	t.Helper()
-	listener, err := tls.Listen(
-		"tcp",
-		"127.0.0.1:0",
-		&tls.Config{
-			Certificates: []tls.Certificate{certificate},
-			MinVersion:   tls.VersionTLS13,
-		},
-	)
-	if err != nil {
-		t.Fatalf("listen TLS: %v", err)
+	server := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
+	clientErr, serverErr := handshake(t, server, client)
+	if want == "" {
+		if clientErr != nil || serverErr != nil {
+			t.Fatalf("TLS handshake: client=%v, server=%v", clientErr, serverErr)
+		}
+		return
 	}
-	done := make(chan error, 1)
-	go func() {
-		connection, acceptErr := listener.Accept()
-		if acceptErr == nil {
-			acceptErr = connection.(*tls.Conn).Handshake()
-			_ = connection.Close()
-		}
-		done <- acceptErr
-	}()
-	return listener.Addr().String(), func() {
-		t.Helper()
-		if err := listener.Close(); err != nil {
-			t.Errorf("close listener: %v", err)
-		}
-		select {
-		case err := <-done:
-			// Negative tests intentionally reject certificates on the client.
-			if err != nil {
-				t.Logf("server handshake completed with: %v", err)
-			}
-		case <-time.After(time.Second):
-		}
+	if clientErr == nil || !strings.Contains(clientErr.Error(), want) ||
+		serverErr == nil || !strings.Contains(serverErr.Error(), "remote error: tls: bad certificate") {
+		t.Fatalf("expected client rejection %q: client=%v, server=%v", want, clientErr, serverErr)
 	}
 }
 
@@ -337,17 +259,4 @@ func certificateSignedByOtherKey(
 		t.Fatalf("create certificate signed by other key: %v", err)
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: privateKey}
-}
-
-func localURL(t *testing.T, address string) string {
-	return urlForHost(t, address, "localhost")
-}
-
-func urlForHost(t *testing.T, address string, hostname string) string {
-	t.Helper()
-	_, port, err := net.SplitHostPort(address)
-	if err != nil {
-		t.Fatalf("split host: %v", err)
-	}
-	return "https://" + hostname + ":" + port
 }

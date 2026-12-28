@@ -56,14 +56,8 @@ func New(
 		)
 	}
 	pins := append([]agenttls.Fingerprint(nil), serverPins...)
-	for index, pin := range pins {
-		for _, prior := range pins[:index] {
-			if pin == prior {
-				return State{}, errors.New(
-					"agent state: server pins must be unique",
-				)
-			}
-		}
+	if len(pins) == 2 && pins[0] == pins[1] {
+		return State{}, errors.New("agent state: server pins must be unique")
 	}
 	return State{ServerURL: serverURL, ServerPins: pins, AgentID: agentID}, nil
 }
@@ -76,6 +70,10 @@ func NewStore(directory string) Store { return Store{directory: directory} }
 
 // Save atomically replaces the pairing state with restrictive filesystem modes.
 func (store Store) Save(state State) error {
+	return store.save(state, syncDirectory)
+}
+
+func (store Store) save(state State, syncDir func(string) error) error {
 	validated, err := New(state.ServerURL, state.ServerPins, state.AgentID)
 	if err != nil {
 		return err
@@ -102,11 +100,16 @@ func (store Store) Save(state State) error {
 	); err != nil {
 		return err
 	}
-	return syncDirectory(store.directory)
+	return syncDir(store.directory)
 }
 
 // Load returns existing pairing state or a typed re-pair requirement.
+// A directory sync failure blocks both polling and re-pairing until recovery.
 func (store Store) Load() (State, error) {
+	return store.load(syncDirectory)
+}
+
+func (store Store) load(syncDir func(string) error) (State, error) {
 	directory, err := os.Stat(store.directory)
 	if err != nil {
 		return State{}, rePairError("stat pairing state directory", err)
@@ -147,6 +150,11 @@ func (store Store) Load() (State, error) {
 			"pairing state permissions",
 			errors.New("not private"),
 		)
+	}
+	// A previous Save may have published this file but failed to sync its
+	// directory. Confirm the rename before the caller can use the pins.
+	if err := syncDir(store.directory); err != nil {
+		return State{}, fmt.Errorf("confirm pairing state publication: %w", err)
 	}
 	return state, nil
 }

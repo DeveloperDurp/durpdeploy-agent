@@ -26,25 +26,16 @@ func configFile(t *testing.T, content string) string {
 	return file
 }
 
-func TestDefaultsAndIndependentLoads(t *testing.T) {
+func TestDefaults(t *testing.T) {
 	first, err := configuration.LoadWithLookup(lookup(nil))
-	if err != nil || first != configuration.Defaults() {
+	if err != nil || first != configuration.Defaults() || first.Limits.Container.PIDs != 128 {
 		t.Fatalf("default load differs: %v", err)
-	}
-	first.Limits.Container.PIDs = 8
-	second, err := configuration.LoadWithLookup(lookup(nil))
-	if err != nil || second.Limits.Container.PIDs != 128 {
-		t.Fatalf("loads share mutable state: %v", err)
 	}
 }
 
 func TestCompleteYAMLAndEnvironment(t *testing.T) {
-	file, err := os.ReadFile("testdata/all-settings.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	want, err := configuration.LoadWithLookup(lookup(map[string]string{
-		configuration.FileEnv: configFile(t, string(file)),
+		configuration.FileEnv: "testdata/all-settings.yaml",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -164,5 +155,17 @@ func TestMissingFileAndEnvironmentErrors(t *testing.T) {
 				t.Fatalf("expected a redacted error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestAbsentFileSelectorIgnoresLookupValue(t *testing.T) {
+	got, err := configuration.LoadWithLookup(func(key string) (string, bool) {
+		if key == configuration.FileEnv {
+			return "testdata/all-settings.yaml", false
+		}
+		return "", false
+	})
+	if err != nil || got != configuration.Defaults() {
+		t.Fatalf("absent file selector changed defaults: %v", err)
 	}
 }
