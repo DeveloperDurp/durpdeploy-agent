@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	runner "github.com/DeveloperDurp/durpdeploy-agent/executor"
+	"github.com/DeveloperDurp/durpdeploy-agent/internal/agentclient"
 	agentproto "github.com/DeveloperDurp/durpdeploy-agent/protocol"
 )
 
@@ -91,7 +93,8 @@ func TestResultDiagnostics_report_execution_timeout_and_log_failures(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newAgentSubprocessFixture(t, "exit 0")
 			client, directory := claimLifecycleClient(t, fixture)
-			fixture.payload.Release.Steps[0].Name = "password=subprocess-secret token=test-claim plain-value"
+			fixture.payload.Release.Steps[0].Name = "password=subprocess-secret token=test-claim plain-value key=first last"
+			fixture.addVariable(variablePayload{Name: "MULTI", Value: "first last", Secret: true})
 			fixture.payload.Release.Steps[0].TimeoutSeconds = 1
 			fixture.addVariable(variablePayload{Name: "PLAIN", Value: "plain-value"})
 			if test.marker != "" {
@@ -111,6 +114,10 @@ func TestResultDiagnostics_report_execution_timeout_and_log_failures(t *testing.
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
+			var local bytes.Buffer
+			original := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&local, nil)))
+			t.Cleanup(func() { slog.SetDefault(original) })
 			claim, err := client.Poll(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -127,6 +134,43 @@ func TestResultDiagnostics_report_execution_timeout_and_log_failures(t *testing.
 				t.Fatalf("result state=%s error=%q", result.State, result.Error)
 			}
 			t.Logf("POST /agent/v1/deployments/42/result acknowledged: protocol=%s state=%s error=%q", result.Protocol, result.State, result.Error)
+			for _, event := range []string{"step started", "step output", "step finished"} {
+				if !strings.Contains(local.String(), `msg="`+event+`" deployment_id=42 step="[REDACTED] [REDACTED] plain-value [REDACTED]"`) {
+					t.Errorf("missing local %q record with scrubbed name", event)
+				}
+			}
+			remote := strings.Join(fixture.logs(), "\n")
+			if !test.logFail && remote == "" {
+				t.Error("missing remote log events")
+			}
+			for _, private := range []string{"subprocess-secret", "test-claim", "first last", " last"} {
+				if strings.Contains(local.String(), private) {
+					t.Error("private step data in local logs")
+				}
+				if strings.Contains(remote, private) {
+					t.Error("private step data in remote logs")
+				}
+			}
 		})
+	}
+}
+
+func TestStepNameScrubberUsesCapturedSettings(t *testing.T) {
+	fixture := newAgentSubprocessFixture(t, "exit 0")
+	legacy, _ := claimLifecycleClient(t, fixture)
+	t.Setenv("DURPDEPLOY_EXTRA_SCRUB_PATTERNS", "ambient")
+	for pattern, want := range map[string]string{
+		`CUSTOM_[0-9]+`: "ambient [REDACTED] [REDACTED]",
+		"[":             "[REDACTED]",
+	} {
+		client, err := agentclient.NewPairedWithSettings(legacy.StateDir(), "test", runner.StartupSettings{ExtraScrubPatterns: pattern})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(client.Close)
+		scrub := stepNameScrubber(client, []string{"dummy"})
+		if got := scrub("ambient CUSTOM_123 dummy"); got != want {
+			t.Errorf("configured step name = %q, want %q", got, want)
+		}
 	}
 }

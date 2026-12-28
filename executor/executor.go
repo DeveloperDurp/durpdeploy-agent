@@ -1,11 +1,9 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"time"
@@ -142,9 +140,8 @@ func (e *Executor) runAttempt(
 		cmd.WaitDelay = 15 * time.Second
 	}
 
-	var output bytes.Buffer
-	cmd.Stdout = io.MultiWriter(&output, writer)
-	cmd.Stderr = io.MultiWriter(&output, writer)
+	// os/exec serializes writes when both streams share a comparable writer.
+	cmd.Stdout, cmd.Stderr = writer, writer
 	host := e.runtimeHostname()
 	if err := writer.write(fmt.Sprintf(
 		"Execution location: target=agent host=%q mode=host/shell interpreter=%q attempt=%d\n",

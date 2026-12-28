@@ -116,23 +116,25 @@ func executeClaim(
 	}
 	if err == nil {
 		executor := newExecutor(client)
+		scrubName := stepNameScrubber(client, secrets)
 		config := runner.ExecutionConfig{
 			DeploymentID: int64(claim.DeploymentID),
 			Steps:        payload.Release.Steps,
 			Environment:  environment,
 			Secrets:      secrets,
 			CallbacksForStep: func(step runner.Step) runner.Callbacks {
+				name := scrubName(step.Name)
 				slog.Info(
 					"step started",
 					"deployment_id", claim.DeploymentID,
-					"step", step.Name,
+					"step", name,
 				)
 				return runner.NewCallbacks(runner.CallbacksConfig{
 					WriteLog: func(line string) error {
 						slog.Info(
 							"step output",
 							"deployment_id", claim.DeploymentID,
-							"step", step.Name,
+							"step", name,
 							"output", line,
 						)
 						return logs.Write(line)
@@ -152,7 +154,7 @@ func executeClaim(
 				slog.Info(
 					"step finished",
 					"deployment_id", claim.DeploymentID,
-					"step", step.Name,
+					"step", scrubName(step.Name),
 					"status", status,
 				)
 			},
@@ -305,4 +307,17 @@ func executeClaim(
 		return errors.Join(err, persistErr)
 	}
 	return resumeCleanupResult(ctx, client)
+}
+
+func stepNameScrubber(client *agentclient.Client, secrets []string) func(string) string {
+	settings, configured := client.StartupSettings()
+	if !configured {
+		return runner.NewScrubber(secrets).Scrub
+	}
+	scrubber, err := runner.NewScrubberWithPatterns(secrets, settings.ExtraScrubPatterns)
+	if err != nil {
+		// The start callback precedes the executor's rejection of invalid settings.
+		return func(string) string { return "[REDACTED]" }
+	}
+	return scrubber.Scrub
 }
