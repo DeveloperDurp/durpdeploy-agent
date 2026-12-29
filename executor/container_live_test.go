@@ -41,6 +41,7 @@ func liveContainerRunnerWithResourcePolicy(t *testing.T, policy resourcepolicy.L
 		ctx,
 		ContainerConfig{
 			Runtime:         runtime,
+			DockerHubMirror: os.Getenv("DURPDEPLOY_DOCKERHUB_MIRROR"),
 			SocketURL:       os.Getenv("AGENT_TEST_SOCKET"),
 			AgentID:         agentproto.AgentID(t.Name()),
 			PairingIdentity: "live-contract-server/live-contract-certificate",

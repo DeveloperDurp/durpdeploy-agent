@@ -7,13 +7,16 @@ workflow:
 stages: [prepare, check, quality, publish, release]
 
 variables:
-  GIT_DEPTH: '0'
+  GIT_DEPTH: '1'
   FF_GIT_URLS_WITHOUT_TOKENS: 'true'
   # Retain provenance using the attestation format accepted by GitLab's registry.
   BUILDX_NO_DEFAULT_OCI_ARTIFACT: '1'
   DOCKER_HOST: tcp://127.0.0.1:2375
   DOCKER_TLS_CERTDIR: ''
-  CI_TOOLS_IMAGE: '$CI_REGISTRY_IMAGE/ci:$CI_COMMIT_SHA'
+  CI_TOOLS_IMAGE: '$CI_REGISTRY_IMAGE/ci@sha256:926f1cac6e61f7406b4908f06fa83b893d8ac511b2498dd52011b4c100e8eccc'
+  CACHE_COMPRESSION_FORMAT: tarzstd
+  CACHE_COMPRESSION_LEVEL: fast
+  DURPDEPLOY_DOCKERHUB_MIRROR: harbor.durp.info/dockerhub
   SERVER_REPOSITORY: https://gitlab.durp.info/durfy/apps/durpdeploy.git
   SERVER_COMMIT: 488a91151f1aa02b46a3a47f406aeb003476181c
 
@@ -33,6 +36,8 @@ default:
     - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
 
 metadata:
+  variables:
+    GIT_DEPTH: '0'
   stage: prepare
   image: harbor.durp.info/dockerhub/library/golang:1.27.5-bookworm
   script:
@@ -48,22 +53,66 @@ metadata:
 ci-tools:
   extends: .docker
   stage: prepare
+  timeout: 15m
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [.gitlab/ci/Dockerfile, .gitlab/ci/go.mod, .gitlab/ci/go.sum]
+    - if: '$CI_TOOLS_REFRESH == "true"'
   script:
-    - docker build --file .gitlab/ci/Dockerfile --tag "$CI_TOOLS_IMAGE" .
-    - docker push "$CI_TOOLS_IMAGE"
+    - |
+      image="$CI_REGISTRY_IMAGE/ci:job-$CI_JOB_ID"
+      docker build --build-arg GOPROXY --build-arg "http_proxy=$APT_PROXY" --file .gitlab/ci/Dockerfile --tag "$image" .
+      docker push "$image"
+      ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+      test "${ref%@*}" = "$CI_REGISTRY_IMAGE/ci"
+      printf 'CI_TOOLS_IMAGE=%s\n' "$ref" > tools.env
+  artifacts:
+    reports:
+      dotenv: tools.env
 
 .check:
   extends: .docker
   stage: check
-  needs: [metadata, ci-tools]
+  needs:
+    - metadata
+    - &tools {job: ci-tools, optional: true}
   timeout: 30m
-  cache:
-    key: go-1.26-$CI_COMMIT_REF_SLUG
-    paths: [.cache/go/, .cache/mod/]
+  cache: &go_cache
+    key:
+      prefix: go-1.27-$CI_COMMIT_REF_SLUG-$CI_COMMIT_REF_PROTECTED
+      files: [go.mod, go.sum]
+    paths: [.cache/go/]
+    policy: pull
   artifacts:
     when: always
     paths: [.ci/*.log]
     expire_in: 1 week
+
+.direct:
+  stage: check
+  image: '$CI_TOOLS_IMAGE'
+  needs: [metadata, *tools]
+  timeout: 30m
+  variables:
+    GOCACHE: '$CI_PROJECT_DIR/.cache/go'
+    GOTOOLCHAIN: local
+  cache: *go_cache
+  before_script:
+    - mkdir -p .ci
+    # Non-root test processes must observe real permission failures.
+    - chown -R ci:ci "$CI_PROJECT_DIR"
+
+server-fixture:
+  extends: .direct
+  cache: []
+  script:
+    - runuser -u ci -- bash scripts/ci/check.sh server
+  artifacts:
+    expire_in: 4 hours
+    paths: [.ci/server/]
+    exclude: [.ci/server/node_modules/**/*]
 
 .go-check:
   stage: check
@@ -73,11 +122,8 @@ ci-tools:
   variables:
     GOTOOLCHAIN: local
     GOCACHE: '$CI_PROJECT_DIR/.cache/go'
-    GOMODCACHE: '$CI_PROJECT_DIR/.cache/mod'
     GOLANGCI_LINT_CACHE: '$CI_PROJECT_DIR/.cache/golangci-lint'
-  cache:
-    key: go-analysis-$CI_COMMIT_REF_SLUG
-    paths: [.cache/go/, .cache/mod/, .cache/golangci-lint/]
+  cache: *go_cache
   artifacts:
     when: always
     paths: [.ci/*.log]
@@ -85,6 +131,10 @@ ci-tools:
 
 lint:
   extends: .go-check
+  cache:
+    - *go_cache
+    - key: golangci-$CI_COMMIT_REF_SLUG-$CI_COMMIT_REF_PROTECTED
+      paths: [.cache/golangci-lint/]
   image: harbor.durp.info/dockerhub/golangci/golangci-lint:v2.16.0
   script:
     - bash scripts/ci/go-check.sh lint
@@ -115,6 +165,8 @@ shell-lint:
     expire_in: 1 week
 
 secrets:
+  variables:
+    GIT_DEPTH: '0'
   stage: check
   image:
     name: harbor.durp.info/github/gitleaks/gitleaks:v8.30.1
@@ -128,9 +180,11 @@ secrets:
     expire_in: 1 week
 
 test:
-  extends: .check
+  variables:
+    GIT_DEPTH: '0'
+  extends: .direct
   script:
-    - sh scripts/ci/run.sh test
+    - runuser -u ci -- bash scripts/ci/check.sh test
   artifacts:
     when: always
     paths: [.ci/*.log, .ci/junit/]
@@ -140,11 +194,13 @@ test:
 
 container-docker:
   extends: .check
+  needs: [metadata, *tools, server-fixture]
   script:
     - sh scripts/ci/run.sh docker
 
 container-podman:
   extends: .check
+  needs: [metadata, *tools, server-fixture]
   script:
     - sh scripts/ci/run.sh podman
 
@@ -154,6 +210,8 @@ systemd-amd64:
     - sh scripts/ci/run.sh systemd
 
 image-amd64:
+  variables:
+    GIT_DEPTH: '0'
   extends: .check
   script:
     - sh scripts/ci/run.sh image-amd64
@@ -183,7 +241,10 @@ image-scan:
     expire_in: 1 week
 
 version-e2e:
+  variables:
+    GIT_DEPTH: '0'
   extends: .check
+  needs: [metadata, *tools, server-fixture]
   script:
     - sh scripts/ci/run.sh version-e2e
   artifacts:
@@ -192,10 +253,13 @@ version-e2e:
     expire_in: 1 week
 
 coverage:
-  extends: .check
+  extends: .direct
+  cache:
+    <<: *go_cache
+    policy: pull-push
   coverage: '/^total:\s+\(statements\)\s+(\d+\.\d+)%$/'
   script:
-    - sh scripts/ci/run.sh coverage
+    - runuser -u ci -- bash scripts/ci/check.sh coverage
   artifacts:
     when: always
     paths: [.ci/*.log, coverage.out, .ci/coverage-*.xml, .ci/junit/]
@@ -212,15 +276,21 @@ sonarcloud:
     name: harbor.durp.info/dockerhub/sonarsource/sonar-scanner-cli:latest
     entrypoint: ['']
   needs: [coverage]
+  cache:
+    key: sonar-$CI_COMMIT_REF_SLUG-$CI_COMMIT_REF_PROTECTED
+    paths: [.cache/sonar/cache/]
   rules:
     - if: '$SONAR_TOKEN && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || ($CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID))'
   variables:
+    GIT_DEPTH: '0'
     SONAR_USER_HOME: '$CI_PROJECT_DIR/.cache/sonar'
     SONAR_HOST_URL: https://sonarcloud.io
   script:
     - sonar-scanner -Dsonar.qualitygate.wait=true
 
 publish-image:
+  variables:
+    GIT_DEPTH: '0'
   image: '$CI_TOOLS_IMAGE'
   stage: publish
   interruptible: false
@@ -229,31 +299,32 @@ publish-image:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG =~ /^v/'
   needs:
     - metadata
-    - ci-tools
-    - lint
-    - vulnerability
-    - fuzz
-    - shell-lint
-    - secrets
-    - test
-    - coverage
-    - container-docker
-    - container-podman
-    - systemd-amd64
+    - *tools
+    - {job: lint, artifacts: false}
+    - {job: vulnerability, artifacts: false}
+    - {job: fuzz, artifacts: false}
+    - {job: shell-lint, artifacts: false}
+    - {job: secrets, artifacts: false}
+    - {job: test, artifacts: false}
+    - {job: coverage, artifacts: false}
+    - {job: container-docker, artifacts: false}
+    - {job: container-podman, artifacts: false}
+    - {job: systemd-amd64, artifacts: false}
     - image-amd64
-    - image-scan
-    - version-e2e
+    - {job: image-scan, artifacts: false}
+    - {job: version-e2e, artifacts: false}
     - job: sonarcloud
       optional: true
+      artifacts: false
   script:
     - sh scripts/ci/publish-image.sh
 
 release-build:
-  extends: .check
+  extends: .direct
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v/'
   script:
-    - sh scripts/ci/run.sh release
+    - runuser -u ci -- bash scripts/ci/check.sh release
   artifacts:
     paths: [dist/]
     expire_in: never
@@ -268,7 +339,7 @@ release:
     GLAB_ENABLE_CI_AUTOLOGIN: 'true'
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v/'
-  needs: [publish-image, release-build]
+  needs: [{job: publish-image, artifacts: false}, release-build]
   script:
     - |
       glab release create "$CI_COMMIT_TAG" dist/durpdeploy-agent-linux-amd64 dist/durpdeploy-agent-linux-arm64 \

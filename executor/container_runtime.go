@@ -28,9 +28,11 @@ var (
 const podmanSeccompProfile = "/usr/share/containers/seccomp.json"
 
 type ContainerConfig struct {
-	Runtime   agentproto.ContainerRuntime
-	SocketURL string
-	AgentID   agentproto.AgentID
+	// DockerHubMirror applies only to the agent-owned staging image.
+	DockerHubMirror string
+	Runtime         agentproto.ContainerRuntime
+	SocketURL       string
+	AgentID         agentproto.AgentID
 	// PairingIdentity combines the stable server URL and agent certificate identity.
 	PairingIdentity string
 }
@@ -39,21 +41,22 @@ type ContainerConfig struct {
 // Construct it only for explicit container opt-in. Socket access is never granted
 // or repaired here; the operator must supply it.
 type ContainerExecutor struct {
-	runtime       agentproto.ContainerRuntime
-	binary        string
-	socketURL     string
-	socketPath    string
-	namespace     string
-	hostname      string
-	clientHome    string
-	runtimeClient *http.Client
-	podmanVersion string
-	socketInfo    os.FileInfo
-	mu            sync.Mutex
-	cleanupErr    error
-	reconcile     bool
-	stages        map[string]ownedStage
-	policy        resourcepolicy.Limits
+	dockerHubMirror string
+	runtime         agentproto.ContainerRuntime
+	binary          string
+	socketURL       string
+	socketPath      string
+	namespace       string
+	hostname        string
+	clientHome      string
+	runtimeClient   *http.Client
+	podmanVersion   string
+	socketInfo      os.FileInfo
+	mu              sync.Mutex
+	cleanupErr      error
+	reconcile       bool
+	stages          map[string]ownedStage
+	policy          resourcepolicy.Limits
 }
 
 // NewContainerExecutorWithPolicy validates and captures container resource values.
@@ -77,6 +80,9 @@ func NewContainerExecutorWithResourcePolicy(
 	config ContainerConfig,
 	policy resourcepolicy.Limits,
 ) (*ContainerExecutor, error) {
+	if err := ValidateDockerHubMirror(config.DockerHubMirror); err != nil {
+		return nil, err
+	}
 	if err := policy.Validate(); err != nil {
 		return nil, err
 	}
@@ -107,12 +113,13 @@ func NewContainerExecutorWithResourcePolicy(
 	identity, _ := json.Marshal([]string{string(config.AgentID), config.PairingIdentity})
 	digest := sha256.Sum256(identity)
 	runner := &ContainerExecutor{
-		runtime:    config.Runtime,
-		binary:     binary,
-		socketURL:  config.SocketURL,
-		socketPath: u.Path,
-		namespace:  "agent-" + hex.EncodeToString(digest[:]),
-		policy:     policy,
+		dockerHubMirror: config.DockerHubMirror,
+		runtime:         config.Runtime,
+		binary:          binary,
+		socketURL:       config.SocketURL,
+		socketPath:      u.Path,
+		namespace:       "agent-" + hex.EncodeToString(digest[:]),
+		policy:          policy,
 	}
 	runner.clientHome, err = os.MkdirTemp("", "durpdeploy-runtime-client-*")
 	if err != nil {

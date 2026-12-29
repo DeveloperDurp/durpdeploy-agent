@@ -196,6 +196,7 @@ Request bodies and encrypted payloads retain their existing strict schemas.
 | `extra_scrub_patterns` | `DURPDEPLOY_EXTRA_SCRUB_PATTERNS` | Use the built-in scrub patterns. |
 | `container.enabled` | `DURPDEPLOY_AGENT_CONTAINER_ENABLED` | Disable container execution. |
 | `container.runtime` | `DURPDEPLOY_AGENT_CONTAINER_RUNTIME` | Container execution requires Docker or Podman. |
+| `container.dockerhub_mirror` | `DURPDEPLOY_DOCKERHUB_MIRROR` | Optional registry host and path for the pinned Alpine staging helper. |
 | `container.socket` | `DURPDEPLOY_AGENT_CONTAINER_SOCKET` | Container execution requires an absolute local Unix socket URL. |
 
 Pairing supplies the server URL, certificate pins, and agent identity.
@@ -263,3 +264,14 @@ The loader uses `go.yaml.in/yaml/v3`. See [go.mod](../go.mod) for the selected v
 Its source uses MIT and Apache-2.0 licenses and declares no module dependencies.
 The upstream module includes `LICENSE` and `NOTICE` files.
 Required notices are retained in [third_party/go-yaml](../third_party/go-yaml/).
+
+## Staging image mirror
+
+Set `DURPDEPLOY_DOCKERHUB_MIRROR=harbor.durp.info/dockerhub` on the agent to use Harbor.
+Use a lowercase registry host with an optional port and repository prefix.
+Omit schemes, credentials and trailing slashes.
+
+Docker and Podman inspect and pull `harbor.durp.info/dockerhub/library/alpine@sha256:…` with the original digest.
+Both staging paths use that exact reference. A failed mirror pull stops staging.
+An empty setting preserves `docker.io/library/alpine@sha256:…`.
+The setting leaves operator workload images unchanged.

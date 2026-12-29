@@ -4,6 +4,7 @@
 FROM harbor.durp.info/dockerhub/library/golang:1.27.5-bookworm AS go
 WORKDIR /ci-tools-src
 COPY .gitlab/ci/go.mod .gitlab/ci/go.sum ./
+ARG GOPROXY
 RUN CGO_ENABLED=0 GOBIN=/ci-tools go install -mod=readonly \
       gotest.tools/gotestsum github.com/boumenot/gocover-cobertura
 FROM harbor.durp.info/dockerhub/library/docker:29-dind AS docker

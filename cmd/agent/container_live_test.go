@@ -134,6 +134,7 @@ func TestAgentContainerLive_executes_steps_through_mounted_socket(
 		"--volume=" + fixture.stateDir + ":/var/lib/durpdeploy-agent",
 		"--volume=" + socket.Path + ":/run/durpdeploy/runtime.sock:ro",
 		"--env=DURPDEPLOY_AGENT_CONTAINER_ENABLED=true",
+		"--env=DURPDEPLOY_DOCKERHUB_MIRROR=" + os.Getenv("DURPDEPLOY_DOCKERHUB_MIRROR"),
 		"--env=DURPDEPLOY_AGENT_CONTAINER_RUNTIME=" + runtime,
 		"--env=DURPDEPLOY_AGENT_CONTAINER_SOCKET=unix:///run/durpdeploy/runtime.sock",
 		"--env=DURPDEPLOY_AGENT_VERSION=container-contract",

@@ -5,6 +5,7 @@ hostname: demo-host
 execution_boundary: service
 extra_scrub_patterns: PRIVATE_[A-Z]+
 container:
+  dockerhub_mirror: registry.example.test/hub
   enabled: true
   runtime: podman
   socket: unix:///run/user/1000/podman/podman.sock

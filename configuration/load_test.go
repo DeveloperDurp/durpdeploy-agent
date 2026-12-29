@@ -48,6 +48,7 @@ func TestCompleteYAMLAndEnvironment(t *testing.T) {
 		"DURPDEPLOY_AGENT_EXECUTION_BOUNDARY":                            "service",
 		"DURPDEPLOY_EXTRA_SCRUB_PATTERNS":                                "PRIVATE_[A-Z]+",
 		"DURPDEPLOY_AGENT_CONTAINER_ENABLED":                             "true",
+		"DURPDEPLOY_DOCKERHUB_MIRROR":                                    "registry.example.test/hub",
 		"DURPDEPLOY_AGENT_CONTAINER_RUNTIME":                             "podman",
 		"DURPDEPLOY_AGENT_CONTAINER_SOCKET":                              "unix:///run/user/1000/podman/podman.sock",
 		"DURPDEPLOY_AGENT_LIMITS_EXECUTION_MAX_RETRIES":                  "3",

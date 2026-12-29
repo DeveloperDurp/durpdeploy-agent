@@ -77,7 +77,7 @@ func (s *ContainerStage) startStagingSession(
 		return false, ErrInvalidStepExecution
 	}
 	args := append([]string{"run", "--detach", "--interactive", "--log-driver=none"}, s.keeperArgs(s.keeper, "rw", capacity)...)
-	args = append(args, "--entrypoint=/bin/sh", stagingHelperImage, "-c", stagingSessionScript, "staging", strconv.FormatInt(info.Size(), 10))
+	args = append(args, "--entrypoint=/bin/sh", s.runner.stagingImage(), "-c", stagingSessionScript, "staging", strconv.FormatInt(info.Size(), 10))
 	if err := s.runKeeper(ctx, s.keeper, args); err != nil {
 		return false, err
 	}

@@ -54,6 +54,10 @@ func loadConfig() (config, error) {
 		if err != nil {
 			return config{}, err
 		}
+		container.DockerHubMirror = settings.Container.DockerHubMirror
+		if err := executor.ValidateDockerHubMirror(container.DockerHubMirror); err != nil {
+			return config{}, err
+		}
 		container.SocketURL = settings.Container.Socket
 		if container.SocketURL == "" {
 			return config{}, fmt.Errorf(

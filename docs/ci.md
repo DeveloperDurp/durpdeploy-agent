@@ -19,11 +19,20 @@ runner is required. Each Docker job uses a separate `docker:dind` service in its
 Kubernetes pod, accessed over pod-local `127.0.0.1:2375` with TLS disabled.
 This is an ephemeral CI daemon, separate from deployed agent runtime sockets.
 
-The prepare stage builds `.gitlab/ci/Dockerfile` and pushes a commit-specific
-tools image to `$CI_REGISTRY_IMAGE/ci:$CI_COMMIT_SHA` with the job's GitLab
-registry credentials. Check jobs run that image as a privileged disposable
-systemd container inside their own DinD service. This keeps sockets and temporary
-bind mounts beside the test processes. The non-root `ci` user has subordinate
+The pipeline pins the tools image by digest in `CI_TOOLS_IMAGE`.
+Push and merge request pipelines rebuild the image when the tools Dockerfile or Go module files change.
+Manual and scheduled pipelines use the pinned image by default.
+Set `CI_TOOLS_REFRESH=true` on a non-tag pipeline to request a refresh.
+The job pushes a unique `ci:job-$CI_JOB_ID` tag and supplies its digest to that pipeline.
+To keep a refresh, update the digest in `.gitlab-ci.yml` after verification.
+Retain the corresponding registry tag. Tag pipelines use the committed digest.
+
+The test, coverage, server fixture and release build jobs run directly as `ci` in the tools image.
+Runtime and systemd checks start a disposable systemd container inside DinD.
+The server fixture job fetches only the pinned commit and generates templates and Swagger UI once.
+Docker, Podman and browser checks reuse this artifact without Git history or `node_modules`.
+
+The non-root `ci` user has subordinate
 UID/GID ranges, a systemd user manager with delegated CPU/memory/PID controllers,
 and VFS storage for nested rootless Podman. Its root-owned mapping helpers use
 only the respective `cap_setuid` and `cap_setgid` file capabilities, with setuid
@@ -38,7 +47,9 @@ user namespaces and delegated controllers. Docker and Podman execution/API
 failures block the pipeline and publication. Image hardening is independently
 enforced by the required `image-amd64` job.
 
-Go compilation caches are scoped to the branch. Environment and daemon logs
+The coverage job writes the Go build cache. Other jobs only read it.
+The key includes the Go series, branch, protection status and module files.
+The runner supplies `GOPROXY` for modules and `APT_PROXY` for package downloads. Environment and daemon logs
 are retained for one week, including on failure. The version job also uploads
 Chromium screenshots under `.ci/agent-version-ui/`.
 
@@ -65,7 +76,8 @@ they do not need Docker or rootless Podman. Image publication waits for all thre
 
 Logs and any failing fuzz corpus entries under each package's `testdata/fuzz/`
 are retained for one week. Keep useful regression corpus entries in Git after
-fixing a failure. The regular Go check still runs vet, race tests, and `make check`.
+fixing a failure. The test job runs vet, race tests and `make check-contracts`.
+The coverage job runs the ordinary Go and Python suites. Local `make check` runs both suites and the contracts.
 
 `shell-lint` uses Harbor's pinned ShellCheck Alpine `v0.11.0` image for all shell
 scripts under `scripts/`, following their sourced files. The two inline
@@ -82,7 +94,7 @@ files are classified as tests, while the helpers stay in measured sources.
 ## GitLab test results and coverage
 
 Native reports work with GitLab Community Edition/Free. The `test` job writes
-JUnit results from its existing race, unit and subprocess runs. The always-enabled
+JUnit results from the race and subprocess runs. The always-enabled
 `coverage` job writes JUnit results from its existing full Go suite and Python tests, using
 pinned gotestsum `v1.13.0` and Ubuntu's pytest. CI-only Go tools and their
 transitive dependencies are locked in `.gitlab/ci/go.mod` and `go.sum`, and
@@ -180,8 +192,8 @@ registries is needed. Test fixtures retain their public image names by tagging
 Harbor-fetched images locally before the executors inspect them. Podman also
 remaps Docker Hub through `registries.conf`. The isolated Docker daemon uses a
 loopback-only, pull-only registry mirror that forwards requests and anonymous
-Harbor token scopes to the `dockerhub` project. This preserves canonical
-Docker Hub digest references for the agent's pinned Alpine staging helper.
+Harbor token scopes to the `dockerhub` project. This handles canonical Docker Hub references from older fixtures.
+The agent uses `DURPDEPLOY_DOCKERHUB_MIRROR=harbor.durp.info/dockerhub` for the digest-pinned Alpine staging helper.
 The mirror never receives GitLab credentials. The proxy
 projects must permit the runner to pull; private Harbor projects require
 runner image pull credentials and Docker/Podman authentication.
@@ -195,7 +207,7 @@ metadata, then Skopeo copies all manifests/blobs with `--preserve-digests`.
 Every resulting tag's raw index digest must match the verified candidate.
 There is no publication rebuild. The ARM image and provenance remain in the
 same index; new runtime tests and vulnerability gating target amd64.
-Merge request pipelines push only their CI tools image to the registry. The
+Only a tools rebuild pushes an image from a merge request pipeline. The
 multi-platform candidate remains a short-lived CI artifact; application registry
 tags and releases remain limited to the default branch and semantic tags.
 

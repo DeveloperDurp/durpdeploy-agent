@@ -18,9 +18,10 @@ type Config struct {
 }
 
 type Container struct {
-	Enabled string `yaml:"enabled" env:"DURPDEPLOY_AGENT_CONTAINER_ENABLED"`
-	Runtime string `yaml:"runtime" env:"DURPDEPLOY_AGENT_CONTAINER_RUNTIME"`
-	Socket  string `yaml:"socket" env:"DURPDEPLOY_AGENT_CONTAINER_SOCKET"`
+	DockerHubMirror string `yaml:"dockerhub_mirror" env:"DURPDEPLOY_DOCKERHUB_MIRROR"`
+	Enabled         string `yaml:"enabled" env:"DURPDEPLOY_AGENT_CONTAINER_ENABLED"`
+	Runtime         string `yaml:"runtime" env:"DURPDEPLOY_AGENT_CONTAINER_RUNTIME"`
+	Socket          string `yaml:"socket" env:"DURPDEPLOY_AGENT_CONTAINER_SOCKET"`
 }
 
 func Defaults() Config {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd /workspace
-git config --global --add safe.directory /workspace
+cd "$(dirname "$0")/../.."
+git config --global --add safe.directory "$PWD"
 
 # Preserve reports from failed tests without replacing their failure status.
 if [[ ${1:?} == test || $1 == coverage ]]; then
@@ -14,16 +14,6 @@ if [[ ${1:?} == test || $1 == coverage ]]; then
   }
   trap finish_reports EXIT
 fi
-
-prepare_server() {
-  git clone --no-checkout "${SERVER_REPOSITORY:?}" .ci/server
-  git -C .ci/server checkout --detach "${SERVER_COMMIT:?}"
-  (
-    cd .ci/server
-    go tool templ generate
-    make swagger-ui-copy
-  )
-}
 
 prepare_images() {
   # Keep the public contract's image names while fetching only through Harbor.
@@ -48,6 +38,18 @@ prepare_browser_image() {
 }
 
 case "${1:?}" in
+  server)
+    repo=$(mktemp -d)
+    trap 'rm -rf "$repo"' EXIT
+    git init -q --bare "$repo"
+    git -C "$repo" fetch --no-tags --depth=1 "${SERVER_REPOSITORY:?}" "${SERVER_COMMIT:?}"
+    test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$SERVER_COMMIT"
+    mkdir .ci/server
+    git -C "$repo" archive FETCH_HEAD | tar -x -C .ci/server
+    cd .ci/server
+    go tool templ generate
+    make swagger-ui-copy
+    ;;
   test)
     git ls-files -z -- '*.go' | xargs -0 -r gofmt -l | tee .ci/gofmt.log
     [[ ! -s .ci/gofmt.log ]]
@@ -57,7 +59,7 @@ case "${1:?}" in
       ./configuration ./resourcepolicy ./internal/agentclient ./cmd/agent
     # GitLab can leave the unit world-writable. Verify it with the installed mode.
     chmod 0644 systemd/durpdeploy-agent.service
-    make check GO_TEST='gotestsum --format standard-verbose --junitfile .ci/junit/make-$@.xml --'
+    make check-contracts GO_TEST='gotestsum --format standard-verbose --junitfile .ci/junit/make-$@.xml --'
     make build
     ;;
   docker|podman)
@@ -75,10 +77,9 @@ case "${1:?}" in
       podman info
     fi
     prepare_images
-    "$1" build --build-arg BUILD_VERSION --build-arg BUILD_NUMBER \
+    "$1" build --build-arg GOPROXY --build-arg BUILD_VERSION --build-arg BUILD_NUMBER \
       --build-arg BUILD_COMMIT --build-arg BUILD_MODIFIED -t "$AGENT_TEST_IMAGE" .
     make container-executor-contract
-    prepare_server
     (cd .ci/server && go test -tags=e2e,agentcontainer -race -count=1 -timeout=8m \
       -v -run '^TestAgentContainerAPIE2E$' ./internal/agentserver)
     ;;
@@ -94,7 +95,6 @@ case "${1:?}" in
     export DURPDEPLOY_CONTAINER_RUNTIME=docker
     export DURPDEPLOY_PACKAGE_UI_EVIDENCE=/workspace/.ci/agent-version-ui
     prepare_browser_image
-    prepare_server
     bash scripts/check-agent-version-e2e.sh .ci/server
     [[ -n "$(find .ci/agent-version-ui -name '*.png' -print -quit)" ]]
     ;;

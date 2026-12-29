@@ -1,9 +1,9 @@
 #!/bin/sh
 # Own the environment and its descendants for this job, including cancellation.
 set -eu
-kind=${1:?usage: run.sh test|docker|podman|image-amd64|systemd|version-e2e|coverage|release}
+kind=${1:?usage: run.sh docker|podman|image-amd64|systemd|version-e2e}
 name=durpdeploy-ci-${CI_JOB_ID:?}
-mkdir -p .ci .cache/go .cache/mod
+mkdir -p .ci .cache/go
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
@@ -31,18 +31,18 @@ done
 docker exec "$name" systemctl start user@1000.service
 docker exec "$name" chown -R 1000:1000 /workspace
 if [ "$kind" = docker ] || [ "$kind" = version-e2e ] || [ "$kind" = image-amd64 ]; then
-  docker exec "$name" bash scripts/ci/start-docker.sh
+  docker exec --env GOPROXY "$name" bash scripts/ci/start-docker.sh
 fi
 user=ci
 if [ "$kind" = systemd ]; then user=root; fi
 docker exec \
   --env CI=true --env GITLAB_CI=true --env CI_COMMIT_TAG --env CI_COMMIT_SHA \
-  --env CI_PROJECT_URL \
+  --env CI_PROJECT_URL --env DURPDEPLOY_DOCKERHUB_MIRROR \
   --env BUILDX_NO_DEFAULT_OCI_ARTIFACT \
   --env BUILD_VERSION --env BUILD_NUMBER --env BUILD_COMMIT --env BUILD_MODIFIED \
-  --env SERVER_REPOSITORY --env SERVER_COMMIT \
+  --env GOPROXY \
   "$name" runuser -u "$user" -- env \
     XDG_RUNTIME_DIR=/run/user/1000 \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-    GOCACHE=/workspace/.cache/go GOMODCACHE=/workspace/.cache/mod \
+    GOCACHE=/workspace/.cache/go \
     bash scripts/ci/check.sh "$kind"

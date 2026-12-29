@@ -22,9 +22,10 @@ trap 'rm -rf "$previous_dir"' EXIT
 git archive "$previous_commit" | tar -x -C "$previous_dir"
 sed -i \
   -e 's|^# syntax=docker/dockerfile:1$|# syntax=harbor.durp.info/dockerhub/docker/dockerfile:1|' \
+  -e '/^FROM .* AS builder$/a ARG GOPROXY' \
   -e 's|docker.io/library/|harbor.durp.info/dockerhub/library/|g' \
   "$previous_dir/Dockerfile"
-docker build --platform linux/amd64 \
+docker build --platform linux/amd64 --build-arg GOPROXY \
   --build-arg BUILD_VERSION=v0.1.1 --build-arg BUILD_COMMIT="$previous_commit" \
   --build-arg BUILD_NUMBER="$(git rev-list --count "$previous_commit")" \
   --build-arg BUILD_MODIFIED=false --tag "$previous_image" "$previous_dir"

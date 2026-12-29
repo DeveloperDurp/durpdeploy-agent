@@ -92,7 +92,7 @@ func TestLoadConfig_ignoresManualServerConfiguration(t *testing.T) {
 func TestLoadConfig_container_execution_requires_explicit_configuration(
 	t *testing.T,
 ) {
-	for _, scenario := range []string{"disabled", "invalid-enabled", "missing-runtime", "missing-socket", "valid"} {
+	for _, scenario := range []string{"disabled", "invalid-enabled", "missing-runtime", "missing-socket", "invalid-mirror", "valid"} {
 		t.Run(scenario, func(t *testing.T) {
 			// Given
 			t.Setenv("DURPDEPLOY_AGENT_CONTAINER_ENABLED", "true")
@@ -108,6 +108,8 @@ func TestLoadConfig_container_execution_requires_explicit_configuration(
 				t.Setenv("DURPDEPLOY_AGENT_CONTAINER_ENABLED", "sometimes")
 			case "missing-runtime":
 				t.Setenv("DURPDEPLOY_AGENT_CONTAINER_RUNTIME", "")
+			case "invalid-mirror":
+				t.Setenv("DURPDEPLOY_DOCKERHUB_MIRROR", "https://wrong.example")
 			case "missing-socket":
 				t.Setenv("DURPDEPLOY_AGENT_CONTAINER_SOCKET", "")
 			}

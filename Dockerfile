@@ -8,6 +8,7 @@ RUN apk add --no-cache bash
 WORKDIR /build
 
 COPY go.mod go.sum ./
+ARG GOPROXY
 RUN go mod download
 
 COPY --parents cmd/agent artifact bootstrap configuration executor internal \

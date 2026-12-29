@@ -104,10 +104,11 @@ func (r *ContainerExecutor) newStage(
 			)
 		}
 	}()
-	if _, ok := r.podmanInspectImage(ctx, stagingHelperImage); !ok {
-		if _, err := r.command(ctx, "image", "inspect", stagingHelperImage).
+	image := r.stagingImage()
+	if _, ok := r.podmanInspectImage(ctx, image); !ok {
+		if _, err := r.command(ctx, "image", "inspect", image).
 			Output(); err != nil {
-			if err := r.command(ctx, "pull", quietFlag, stagingHelperImage).
+			if err := r.command(ctx, "pull", quietFlag, image).
 				Run(); err != nil {
 				return stage, err
 			}
@@ -239,7 +240,7 @@ func (r *ContainerExecutor) stageCapacity(readOnly bool) (int64, int64) {
 
 func (s *ContainerStage) startKeeper(ctx context.Context, name, mode string, capacity int64) error {
 	args := append([]string{"run", "--detach"}, s.keeperArgs(name, mode, capacity)...)
-	return s.runKeeper(ctx, name, append(args, "--entrypoint=/usr/bin/tail", stagingHelperImage, "-f", "/dev/null"))
+	return s.runKeeper(ctx, name, append(args, "--entrypoint=/usr/bin/tail", s.runner.stagingImage(), "-f", "/dev/null"))
 }
 
 func (s *ContainerStage) runKeeper(ctx context.Context, name string, args []string) error {

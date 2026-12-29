@@ -76,4 +76,8 @@ documentation-contract:
 ci-contract:
 	python3 -m unittest discover -s scripts/ci -p '*_test.py'
 
-check: test e2e build-version-test container-contract-test compose-contract compose-contract-test systemd-contract systemd-contract-test documentation-contract ci-contract
+check: test check-contracts ci-contract
+
+# CI runs the ordinary Go and Python suites once in the coverage job.
+.PHONY: check-contracts
+check-contracts: e2e build-version-test container-contract-test compose-contract compose-contract-test systemd-contract systemd-contract-test documentation-contract
